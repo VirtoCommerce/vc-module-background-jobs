@@ -3,8 +3,9 @@
   <id>VirtoCommerce.BackgroundJobs</id>
   <version>3.1056.0</version>
   <version-tag></version-tag>
-  <platformVersion>3.1104.0-alpha.13480-vcst-7036</platformVersion>
+  <platformVersion>3.1108.0-alpha.13497-vcst-7036</platformVersion>
   <dependencies>
+    <dependency id="VirtoCommerce.AdminShell" version="3.1103.0" optional="true" />
     <dependency id="VirtoCommerce.ApplicationInsights" version="3.1007.0" optional="true" />
   </dependencies>
 
