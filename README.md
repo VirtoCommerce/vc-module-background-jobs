@@ -52,6 +52,11 @@ The module needs a platform release that carries `IJobProgress.Complete` and the
 `VirtoCommerce.Platform.Core.Jobs`. The module closes a job's progress notification through `Complete`, so a host on an
 older platform cannot install this version of the module.
 
+The Admin Shell pages ship as a plugin under `plugins/admin-shell/`. The module declares an optional dependency on
+`VirtoCommerce.AdminShell` 3.1103.0, the first release on vc-shell 2.14 or newer, where the bell lists unread
+notifications first. Where Admin Shell is not installed nothing changes. A platform that validates the version of an
+installed optional dependency does not load this module next to an older Admin Shell, so update Admin Shell first.
+
 ## Configuration
 
 Background processing is configured under `VirtoCommerce:BackgroundJobs`. Provider-specific options keep their own
