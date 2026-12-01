@@ -508,13 +508,15 @@ Hangfire and RabbitMQ. This delivery only adds scenarios and capability flags to
 
 - vc-platform#3175 sends `SendSystemEvents` to the creator's hub group only: the creator and the users an
   `IPushNotificationAudienceProvider` admits, administrators included in the restriction. With Redis configured the
-  history is shared by all instances, otherwise it stays in memory. The pinned alpha keeps a user's newest 20
-  notifications for 24 hours by default, judged by creation time; vc-platform#3175 has since raised the defaults to 100
-  and 7 days, counted from the last save (`ebcafb80f`, not in a published alpha). An audience provider admits users to the live
+  history is shared by all instances, otherwise it stays in memory. The pinned alpha (13497, built from the
+  branch of vc-platform#3175) keeps a user's newest 100 notifications for 7 days by default, counted from the last
+  save; before `ebcafb80f` the defaults were 20 and 24 hours from creation. An audience provider admits users to the live
   broadcasts only; the history holds a user's own notifications. A notification no user created (a recurring job's
   `system:<id>`) is in no user's history and reaches nobody live unless a provider admits them.
 - The Admin Shell host filters nothing and declares no platform floor of its own: this module requires the platform,
   so a host that has the module has the change. This delivery needs no change in the host (2026-11-27, see Change log).
+  The module declares an optional dependency on `VirtoCommerce.AdminShell` 3.1103.0, the first release on vc-shell 2.14
+  or newer, where the bell lists unread notifications first (2026-12-01, see Change log).
 
 ## 4. Approaches considered
 
@@ -925,3 +927,10 @@ the same assertion; items an engine may not support are capability-gated with th
   host declares no platform floor (§3.10). PR 23 of that repository keeps two host fixes that do not concern jobs. The
   Run page sets its payload field's `maxlength` itself, because the plugin renders with the host's vc-shell, whose
   default can cap the field.
+- 2026-12-01 — The platform floor and the package references move to alpha 3.1108.0-alpha.13497-vcst-7036, built from the
+  branch of vc-platform#3175, which holds the per-user filter, the last-save history limits and, through a merge of dev,
+  vc-platform#3176 (the platform now checks the version of an installed optional dependency). Operator decision: the
+  module declares `VirtoCommerce.AdminShell` 3.1103.0 as an optional dependency, the first release on vc-shell 2.14 or
+  newer (§3.10). Measured on the stand: with Admin Shell 3.1103.0 all modules load; with 3.1102.0 the module is not
+  loaded, with «Module dependency VirtoCommerce.AdminShell 3.1103.0 is incompatible with installed 3.1102.0».
+  vc-module-admin-shell PR 23 and PR 24 are merged and released in Admin Shell 3.1103.0 (vc-shell 2.15.0).
