@@ -508,7 +508,7 @@ Hangfire and RabbitMQ. This delivery only adds scenarios and capability flags to
 
 - vc-platform#3175 sends `SendSystemEvents` to the creator's hub group only: the creator and the users an
   `IPushNotificationAudienceProvider` admits, administrators included in the restriction. With Redis configured the
-  history is shared by all instances, otherwise it stays in memory. The pinned alpha (13497, built from the
+  history is shared by all instances, otherwise it stays in memory. The pinned alpha (13511, built from the
   branch of vc-platform#3175) keeps a user's newest 100 notifications for 7 days by default, counted from the last
   save; before `ebcafb80f` the defaults were 20 and 24 hours from creation. An audience provider admits users to the live
   broadcasts only; the history holds a user's own notifications. A notification no user created (a recurring job's
@@ -934,3 +934,6 @@ the same assertion; items an engine may not support are capability-gated with th
   newer (§3.10). Measured on the stand: with Admin Shell 3.1103.0 all modules load; with 3.1102.0 the module is not
   loaded, with «Module dependency VirtoCommerce.AdminShell 3.1103.0 is incompatible with installed 3.1102.0».
   vc-module-admin-shell PR 23 and PR 24 are merged and released in Admin Shell 3.1103.0 (vc-shell 2.15.0).
+- 2026-12-10 — The platform floor and the package references move to alpha 3.1112.0-alpha.13511-vcst-7036, built from
+  the branch of vc-platform#3175 at `cb3ab7a79`, which adds `018b99833`, that PR's answer to its second review, and
+  through merges of dev the platform up to 3.1112.0. No change in this module's code.
