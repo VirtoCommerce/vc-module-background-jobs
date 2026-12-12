@@ -508,7 +508,7 @@ Hangfire and RabbitMQ. This delivery only adds scenarios and capability flags to
 
 - vc-platform#3175 sends `SendSystemEvents` to the creator's hub group only: the creator and the users an
   `IPushNotificationAudienceProvider` admits, administrators included in the restriction. With Redis configured the
-  history is shared by all instances, otherwise it stays in memory. The pinned alpha (13511, built from the
+  history is shared by all instances, otherwise it stays in memory. The pinned alpha (13516, built from the
   branch of vc-platform#3175) keeps a user's newest 100 notifications for 7 days by default, counted from the last
   save; before `ebcafb80f` the defaults were 20 and 24 hours from creation. An audience provider admits users to the live
   broadcasts only; the history holds a user's own notifications. A notification no user created (a recurring job's
@@ -937,3 +937,10 @@ the same assertion; items an engine may not support are capability-gated with th
 - 2026-12-10 — The platform floor and the package references move to alpha 3.1112.0-alpha.13511-vcst-7036, built from
   the branch of vc-platform#3175 at `cb3ab7a79`, which adds `018b99833`, that PR's answer to its second review, and
   through merges of dev the platform up to 3.1112.0. No change in this module's code.
+- 2026-12-12 — The platform floor and the package references move to alpha 3.1114.0-alpha.13516-vcst-7036, built from
+  the branch of vc-platform#3175 at `9ad654e6d`, a merge of dev that brings the platform up to 3.1114.0, including
+  vc-platform#3200: the platform now ships
+  `Microsoft.AspNetCore.Mvc.NewtonsoftJson` 10.0.16, which fixes GHSA-ffhp-5cmr-mj35. The module's own reference moves
+  to the same version, and the `NuGetAuditSuppress` entry for that advisory is removed. The conformance tests'
+  `Microsoft.Extensions.*` references move to 10.0.16, the floor the platform's EF Core 10.0.16 now sets. No change in
+  this module's code.
