@@ -9,10 +9,4 @@
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
-  <ItemGroup>
-    <!-- Microsoft.AspNetCore.Mvc.NewtonsoftJson <= 10.0.15. The module runs on the platform's copy of this assembly, and
-         its assembly version follows the package patch, so a module built against 10.0.16 fails to load on a platform
-         that ships 10.0.13. Remove this line and raise the reference when the required platform ships 10.0.16 or later. -->
-    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-ffhp-5cmr-mj35" />
-  </ItemGroup>
 </Project>
