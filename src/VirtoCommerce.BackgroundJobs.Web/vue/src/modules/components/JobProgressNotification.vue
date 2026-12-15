@@ -39,7 +39,7 @@ const color = computed(() => {
 async function open() {
   const { jobId, title } = notification.value;
   if (jobId) {
-    // vc-shell opens no blade without a parent, and the Dashboard has none
+    // The job page lives in the Background jobs workspace; from the Dashboard there is no blade to open it from.
     await openBlade({ name: "BackgroundJobsList", isWorkspace: true });
     await openBlade({ name: "BackgroundJobProgress", options: { jobId, title } });
   }

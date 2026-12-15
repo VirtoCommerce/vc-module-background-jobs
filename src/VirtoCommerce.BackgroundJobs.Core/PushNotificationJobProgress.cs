@@ -94,8 +94,8 @@ public sealed class PushNotificationJobProgress : IJobProgress
     }
 
     /// <summary>
-    /// Marks the notification finished, keeping the last counts and title, with an error entry on failure.
-    /// The description is the error on a close with an error, otherwise the last message.
+    /// Marks the notification finished, keeping the last counts and title. A close with an error carries the error as
+    /// the description and as an error entry; otherwise the description is the last message.
     /// Does nothing for a shared notification: its owner closes it.
     /// </summary>
     public Task Complete(JobOutcome outcome, string? error = null, CancellationToken cancellationToken = default)

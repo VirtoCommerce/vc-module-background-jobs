@@ -96,7 +96,7 @@ const stateVariant = computed(() => {
   }
 });
 
-// A failed job's description is its error, which the Error card already shows.
+// A close with an error carries it as the description; the Error card already shows it.
 const message = computed(() => {
   if (!job.value) return t("BACKGROUND_JOBS.PAGES.PROGRESS.QUEUED_MESSAGE");
   if (job.value.finished && job.value.error && job.value.description === job.value.error) return "";

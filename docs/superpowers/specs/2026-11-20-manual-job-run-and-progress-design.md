@@ -253,7 +253,8 @@ vc-module-marketplace-vendor (`pages/sync-details.vue`, which filters the shell'
     the import module's notification ("Imported 900 of 1000, 100 errors").
   - `Complete` records the outcome in `Outcome` and `Finished`, and the error in `Error`. The description keeps the
     last progress message, except on a close with an error, where it is the error: the bell row and the AngularJS
-    System events show only the description, and their templates stay as they are (non-goals).
+    System events show only the description, the AngularJS templates stay as they are (non-goals), and one field
+    serves both shells.
   - New fields: `JobId`, `Outcome`, `Attempt`, `TotalAttempts`, `Error`.
   - `Outcome` on the notification is a `string` holding the `JobOutcome` name, not the enum: the live channel and the
     history read serialize an enum differently — the System.Text.Json hub protocol as a number, MVC's
@@ -679,7 +680,7 @@ the same assertion; items an engine may not support are capability-gated with th
 6. Dispatcher: payload that does not deserialize, on final and non-final attempts. Item left in a wrong state. (AC 11)
 7. Notification builder: stable `Created`/`JobId` across updates and attempts; `Started` set by the first report and
    kept through the close, null on a close made without a report and on a shared notification; counts kept within an
-   attempt, the current message kept by a count-only update and on completion; `IsNew` false on progress updates and
+   attempt, the current message kept by a count-only update and on a completion without an error; `IsNew` false on progress updates and
    true on the close (owned `Complete` and the shared reduce close). Lost or wrong value: a finished job stored as read
    is missed silently, and a start time on a job that never ran reads as if it had. (AC 12, 13, §3.4)
 8. Shared notification: a map task's update does not close it. Wrong state. (AC 13)
@@ -786,7 +787,8 @@ the same assertion; items an engine may not support are capability-gated with th
 - **A running job can leave the history** (read-from-code at `318225a69`, the pinned alpha): the history keeps a
   user's newest 20 notifications by creation time for 24 hours, and a job keeps its `Created` across updates. After a
   reload, the progress page and the bell then have no notification for the job; an open page keeps receiving live
-  updates. Fixed upstream at `ebcafb80f`; it applies once the module pins a build that carries it.
+  updates. Closed: release 3.1114.0 (vc-platform#3175), which the module now requires, keeps a user's newest 100
+  notifications for 7 days, counted from the last save.
 - **The platform floor rises** (§3.4): a host on an older platform cannot install this module version. The companion
   vc-platform PR ships first; the module pins its alpha, then its release.
 - **Live and stored enum shapes differ** (found 2026-11-24, outside this delivery): the hub uses System.Text.Json,
@@ -953,5 +955,7 @@ the same assertion; items an engine may not support are capability-gated with th
   as its description (§3.4, AC 12): the bell row and the AngularJS System events show only the description, and the
   earlier wording left a failed job there with its last step or "Failed"; the progress page shows the error once. A
   bell row opens the job's page inside the Background jobs workspace, because vc-shell opens no blade without a parent
-  and the Dashboard has none. The jobs list wraps long handler and payload type names, the error text uses
+  and the Dashboard has none. One exception: a person who keeps unsaved changes in another workspace stays there, and
+  the page opens over that workspace's blade, as it did before; vc-shell's `openWorkspace` does not report whether
+  the switch happened. The jobs list wraps long handler and payload type names, the error text uses
   `--danger-700`, and the status card shows the state as a coloured `VcStatus`.
