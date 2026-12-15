@@ -511,7 +511,7 @@ Hangfire and RabbitMQ. This delivery only adds scenarios and capability flags to
 - vc-platform#3175 sends `SendSystemEvents` to the creator's hub group only: the creator and the users an
   `IPushNotificationAudienceProvider` admits, administrators included in the restriction. With Redis configured the
   history is shared by all instances, otherwise it stays in memory. Release 3.1114.0, which carries
-  vc-platform#3175, keeps a user's newest 100 notifications for 7 days by default, counted from the last
+  vc-platform#3175, keeps a user's 100 most recently saved notifications by default, each for 7 days after its last
   save; before `ebcafb80f` the defaults were 20 and 24 hours from creation. An audience provider admits users to the live
   broadcasts only; the history holds a user's own notifications. A notification no user created (a recurring job's
   `system:<id>`) is in no user's history and reaches nobody live unless a provider admits them.
@@ -787,8 +787,8 @@ the same assertion; items an engine may not support are capability-gated with th
 - **A running job can leave the history** (read-from-code at `318225a69`, the pinned alpha): the history keeps a
   user's newest 20 notifications by creation time for 24 hours, and a job keeps its `Created` across updates. After a
   reload, the progress page and the bell then have no notification for the job; an open page keeps receiving live
-  updates. Closed: release 3.1114.0 (vc-platform#3175), which the module now requires, keeps a user's newest 100
-  notifications for 7 days, counted from the last save.
+  updates. Closed: release 3.1114.0 (vc-platform#3175), which the module now requires, keeps a user's 100 most
+  recently saved notifications, each for 7 days after its last save.
 - **The platform floor rises** (§3.4): a host on an older platform cannot install this module version. The companion
   vc-platform PR ships first; the module pins its alpha, then its release.
 - **Live and stored enum shapes differ** (found 2026-11-24, outside this delivery): the hub uses System.Text.Json,
