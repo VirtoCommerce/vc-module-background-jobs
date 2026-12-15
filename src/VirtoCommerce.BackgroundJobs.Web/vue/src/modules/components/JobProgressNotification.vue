@@ -36,10 +36,12 @@ const color = computed(() => {
 });
 
 // a queued job has no id yet, so there is nothing to follow
-function open() {
+async function open() {
   const { jobId, title } = notification.value;
   if (jobId) {
-    openBlade({ name: "BackgroundJobProgress", options: { jobId, title } });
+    // vc-shell opens no blade without a parent, and the Dashboard has none
+    await openBlade({ name: "BackgroundJobsList", isWorkspace: true });
+    await openBlade({ name: "BackgroundJobProgress", options: { jobId, title } });
   }
 }
 </script>

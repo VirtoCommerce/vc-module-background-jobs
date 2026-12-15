@@ -6,9 +6,17 @@
   >
     <VcContainer>
       <div class="job-progress tw-space-y-4">
-        <VcCard :header="$t('BACKGROUND_JOBS.PAGES.PROGRESS.STATE.' + state)">
+        <VcCard :header="$t('BACKGROUND_JOBS.PAGES.PROGRESS.STATUS')">
           <div class="job-progress__body">
-            <div class="job-progress__message">{{ message }}</div>
+            <div class="tw-inline-flex">
+              <VcStatus :variant="stateVariant">{{ $t("BACKGROUND_JOBS.PAGES.PROGRESS.STATE." + state) }}</VcStatus>
+            </div>
+            <div
+              v-if="message"
+              class="job-progress__message"
+            >
+              {{ message }}
+            </div>
             <VcProgress
               v-if="!finished"
               :value="percent"
@@ -41,7 +49,7 @@
 
 <script setup lang="ts">
 import { useApiClient, useAsync, useBlade, useNotificationStore, type IBladeToolbar } from "@vc-shell/framework";
-import { VcBlade, VcCard, VcContainer, VcProgress } from "@vc-shell/framework/ui";
+import { VcBlade, VcCard, VcContainer, VcProgress, VcStatus } from "@vc-shell/framework/ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { JobsClient } from "../../api_client/virtocommerce.backgroundjobs";
@@ -73,7 +81,27 @@ const state = computed(() => {
   return (job.value.outcome ?? "Succeeded").toUpperCase();
 });
 
-const message = computed(() => (job.value ? (job.value.description ?? "") : t("BACKGROUND_JOBS.PAGES.PROGRESS.QUEUED_MESSAGE")));
+const stateVariant = computed(() => {
+  switch (state.value) {
+    case "QUEUED":
+      return "info";
+    case "RUNNING":
+      return "primary";
+    case "FAILED":
+      return "danger";
+    case "CANCELED":
+      return "warning";
+    default:
+      return "success";
+  }
+});
+
+// A failed job's description is its error, which the Error card already shows.
+const message = computed(() => {
+  if (!job.value) return t("BACKGROUND_JOBS.PAGES.PROGRESS.QUEUED_MESSAGE");
+  if (job.value.finished && job.value.error && job.value.description === job.value.error) return "";
+  return job.value.description ?? "";
+});
 
 const percent = computed(() =>
   job.value?.totalCount ? Math.min(100, Math.round(((job.value.processedCount ?? 0) / job.value.totalCount) * 100)) : 0,
@@ -158,7 +186,7 @@ const bladeToolbar = ref<IBladeToolbar[]>([
     padding: 12px 16px;
     font-family: ui-monospace, monospace;
     font-size: 12px;
-    color: var(--danger-600);
+    color: var(--danger-700);
     white-space: pre-wrap;
   }
 }

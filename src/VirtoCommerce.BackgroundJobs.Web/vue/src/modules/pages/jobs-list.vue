@@ -24,12 +24,22 @@
       <VcColumn
         id="name"
         :title="$t('BACKGROUND_JOBS.PAGES.LIST.COLUMNS.NAME')"
+        :line-clamp="0"
         always-visible
-      />
+      >
+        <template #body="{ data: row }">
+          <span class="jobs-list__type-name">{{ row.name }}</span>
+        </template>
+      </VcColumn>
       <VcColumn
         id="payloadType"
         :title="$t('BACKGROUND_JOBS.PAGES.LIST.COLUMNS.PAYLOAD_TYPE')"
-      />
+        :line-clamp="0"
+      >
+        <template #body="{ data: row }">
+          <span class="jobs-list__type-name">{{ row.payloadType }}</span>
+        </template>
+      </VcColumn>
       <VcColumn
         id="triggerable"
         :title="$t('BACKGROUND_JOBS.PAGES.LIST.COLUMNS.TRIGGERABLE')"
@@ -126,3 +136,9 @@ const bladeToolbar = ref<IBladeToolbar[]>([
 
 load();
 </script>
+
+<style lang="scss">
+.jobs-list__type-name {
+  overflow-wrap: anywhere;
+}
+</style>

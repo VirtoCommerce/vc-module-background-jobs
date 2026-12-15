@@ -33,6 +33,7 @@
       },
       "PROGRESS": {
         "TITLE": "Background job",
+        "STATUS": "Status",
         "STATE": {
           "QUEUED": "Queued",
           "RUNNING": "Running",
