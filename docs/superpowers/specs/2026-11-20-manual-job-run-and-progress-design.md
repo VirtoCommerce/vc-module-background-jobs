@@ -251,8 +251,9 @@ vc-module-marketplace-vendor (`pages/sync-details.vue`, which filters the shell'
     update does not blank it); `ProgressLog` keeps today's content (the message of an update that carries one,
     plus the error entry on failure). Messages are not accumulated: the current message and the counts carry the state, as in
     the import module's notification ("Imported 900 of 1000, 100 errors").
-  - `Complete` keeps the last progress message as the description and records the outcome in `Outcome` and
-    `Finished`; the error goes to `Error`.
+  - `Complete` records the outcome in `Outcome` and `Finished`, and the error in `Error`. The description keeps the
+    last progress message, except on a close with an error, where it is the error: the bell row and the AngularJS
+    System events show only the description, and their templates stay as they are (non-goals).
   - New fields: `JobId`, `Outcome`, `Attempt`, `TotalAttempts`, `Error`.
   - `Outcome` on the notification is a `string` holding the `JobOutcome` name, not the enum: the live channel and the
     history read serialize an enum differently — the System.Text.Json hub protocol as a number, MVC's
@@ -508,8 +509,8 @@ Hangfire and RabbitMQ. This delivery only adds scenarios and capability flags to
 
 - vc-platform#3175 sends `SendSystemEvents` to the creator's hub group only: the creator and the users an
   `IPushNotificationAudienceProvider` admits, administrators included in the restriction. With Redis configured the
-  history is shared by all instances, otherwise it stays in memory. The pinned alpha (13516, built from the
-  branch of vc-platform#3175) keeps a user's newest 100 notifications for 7 days by default, counted from the last
+  history is shared by all instances, otherwise it stays in memory. Release 3.1114.0, which carries
+  vc-platform#3175, keeps a user's newest 100 notifications for 7 days by default, counted from the last
   save; before `ebcafb80f` the defaults were 20 and 24 hours from creation. An audience provider admits users to the live
   broadcasts only; the history holds a user's own notifications. A notification no user created (a recurring job's
   `system:<id>`) is in no user's history and reaches nobody live unless a provider admits them.
@@ -599,7 +600,7 @@ Each criterion names its check: `test` only where the failure is silent and harm
     handled like a handler failure: closed `Failed` on the final attempt, open while a retry is pending. — test
 12. FOR an owned notification, every update SHALL keep `Created` and `JobId` unchanged, keep the last known
     counts within an attempt when a report omits them, and keep the job's last message as the description on
-    completion; `Started` SHALL be null until the attempt begins and SHALL then keep that attempt's start time. The
+    a completion without an error, and carry the error as the description on one with an error; `Started` SHALL be null until the attempt begins and SHALL then keep that attempt's start time. The
     exception: a job canceled before an attempt starts — a Hangfire job waiting for a retry, a
     RabbitMQ retry re-published but not yet consumed, an InMemory or Reference job between attempts — is closed with
     `Created` and `JobId` kept, `Started` null, and its attempt numbers kept but without the previous attempt's last
@@ -741,6 +742,9 @@ the same assertion; items an engine may not support are capability-gated with th
     sets no marker, when the batch is gone
     (`MapTask_FailsOnFinalAttempt_ClosesFailedOnlyWhileTheBatchExists`). Wrong state: a `Succeeded` close replaced by
     `Failed`. (§3.5)
+23. An owned notification closed `Failed` with an error carries the error as its description, not the last progress
+    message (`Complete_Failed_UsesErrorAsDescription`). Lost message: the bell row and the AngularJS System events show
+    only the description. (AC 12)
 
 ## 9. Risks and open points
 
@@ -944,3 +948,10 @@ the same assertion; items an engine may not support are capability-gated with th
   to the same version, and the `NuGetAuditSuppress` entry for that advisory is removed. The conformance tests'
   `Microsoft.Extensions.*` references move to 10.0.16, the floor the platform's EF Core 10.0.16 now sets. No change in
   this module's code.
+- 2026-12-15 — After QA. The platform floor and the package references move to release 3.1114.0, which carries
+  vc-platform#3175; no change in this module's code from that. A notification closed with an error carries the error
+  as its description (§3.4, AC 12): the bell row and the AngularJS System events show only the description, and the
+  earlier wording left a failed job there with its last step or "Failed"; the progress page shows the error once. A
+  bell row opens the job's page inside the Background jobs workspace, because vc-shell opens no blade without a parent
+  and the Dashboard has none. The jobs list wraps long handler and payload type names, the error text uses
+  `--danger-700`, and the status card shows the state as a coloured `VcStatus`.
