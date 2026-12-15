@@ -167,6 +167,19 @@ public class PushNotificationJobProgressTests
         Assert.Equal("job-1", completed.JobId);
     }
 
+    [Fact]
+    public async Task Complete_Failed_UsesErrorAsDescription()
+    {
+        var (progress, sent) = CreateProgress(CreateEnvelope());
+
+        await progress.Report(new JobProgressInfo { Message = "Importing products" }, TestContext.Current.CancellationToken);
+        await progress.Complete(JobOutcome.Failed, "boom", TestContext.Current.CancellationToken);
+
+        var completed = sent.Last();
+        Assert.Equal("boom", completed.Description);
+        Assert.Equal(nameof(JobOutcome.Failed), completed.Outcome);
+    }
+
     [Theory]
     [InlineData(JobOutcome.Succeeded, null)]
     [InlineData(JobOutcome.Failed, "boom")]

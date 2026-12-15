@@ -94,7 +94,8 @@ public sealed class PushNotificationJobProgress : IJobProgress
     }
 
     /// <summary>
-    /// Marks the notification finished, keeping the last counts, title and message, with an error entry on failure.
+    /// Marks the notification finished, keeping the last counts and title, with an error entry on failure.
+    /// The description is the error on a close with an error, otherwise the last message.
     /// Does nothing for a shared notification: its owner closes it.
     /// </summary>
     public Task Complete(JobOutcome outcome, string? error = null, CancellationToken cancellationToken = default)
@@ -109,7 +110,8 @@ public sealed class PushNotificationJobProgress : IJobProgress
 
     private JobProgressPushNotification BuildClosing(string outcome, string? error)
     {
-        var notification = Build(_lastMessage ?? outcome, outcome, error, finished: DateTime.UtcNow, isNew: true);
+        var description = string.IsNullOrEmpty(error) ? _lastMessage ?? outcome : error;
+        var notification = Build(description, outcome, error, finished: DateTime.UtcNow, isNew: true);
 
         if (!string.IsNullOrEmpty(error))
         {
