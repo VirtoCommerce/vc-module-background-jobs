@@ -48,6 +48,13 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         ChannelClosed,
     }
 
+    private sealed record DeliveryChannel(IChannel Channel, IConnection Connection)
+    {
+        // The client closes the channels of a lost connection one by one, each after its running handlers: this one can
+        // still read open when the connection is gone.
+        public bool IsOpen => Connection.IsOpen && Channel.IsOpen;
+    }
+
     private readonly IRabbitMqConnectionProvider _connectionProvider;
     private readonly IJobDispatcher _dispatcher;
     private readonly IPushNotificationManager _pushNotificationManager;
@@ -70,7 +77,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
     // Build per-instance (not static) because the value comes from the bound options.
     private readonly CreateChannelOptions _channelOptions;
 
-    private IChannel? _channel;
+    private DeliveryChannel? _channel;
     private CancellationToken _stoppingToken;
 
     public RabbitMqJobConsumer(
@@ -139,20 +146,21 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         // Dispose any channel left over from a previous failed attempt so retries don't leak channels.
         if (_channel is not null)
         {
-            await DisposeChannelAsync(_channel);
+            await DisposeChannelAsync(_channel.Channel);
             _channel = null;
         }
 
         // Build the channel locally and publish it to the field only after full setup succeeds; on partial failure
         // dispose it so we never leak a half-initialized channel.
-        var channel = await _connectionProvider.CreateChannelAsync(_channelOptions, cancellationToken);
+        var connection = await _connectionProvider.GetConnectionAsync(cancellationToken);
+        var channel = new DeliveryChannel(await connection.CreateChannelAsync(_channelOptions, cancellationToken), connection);
         try
         {
-            await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: _rabbitMqOptions.EffectivePrefetchCount(), global: false, cancellationToken);
+            await channel.Channel.BasicQosAsync(prefetchSize: 0, prefetchCount: _rabbitMqOptions.EffectivePrefetchCount(), global: false, cancellationToken);
 
             foreach (var queue in GetQueues())
             {
-                await DeclareQueueAsync(channel, queue, cancellationToken);
+                await DeclareQueueAsync(channel.Channel, queue, cancellationToken);
                 await SubscribeAsync(channel, queue, cancellationToken);
             }
 
@@ -160,7 +168,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         }
         catch
         {
-            await DisposeChannelAsync(channel);
+            await DisposeChannelAsync(channel.Channel);
             throw;
         }
     }
@@ -189,10 +197,10 @@ public sealed class RabbitMqJobConsumer : BackgroundService
             cancellationToken: cancellationToken);
     }
 
-    private async Task SubscribeAsync(IChannel channel, string queue, CancellationToken cancellationToken)
+    private async Task SubscribeAsync(DeliveryChannel channel, string queue, CancellationToken cancellationToken)
     {
-        var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += OnReceivedAsync;
+        var consumer = new AsyncEventingBasicConsumer(channel.Channel);
+        consumer.ReceivedAsync += (_, eventArgs) => OnReceivedAsync(channel, eventArgs);
         consumer.UnregisteredAsync += (_, _) =>
         {
             // Not awaited: the pause between attempts would hold a dispatch slot of the running jobs.
@@ -201,11 +209,11 @@ public sealed class RabbitMqJobConsumer : BackgroundService
             return Task.CompletedTask;
         };
 
-        var consumerTag = await channel.BasicConsumeAsync(queue, autoAck: false, consumer: consumer, cancellationToken: cancellationToken);
+        var consumerTag = await channel.Channel.BasicConsumeAsync(queue, autoAck: false, consumer: consumer, cancellationToken: cancellationToken);
         _logger.LogInformation("RabbitMQ consumer '{ConsumerTag}' subscribed to queue '{Queue}'", consumerTag, queue);
     }
 
-    private async Task ResubscribeAsync(IChannel channel, string queue)
+    private async Task ResubscribeAsync(DeliveryChannel channel, string queue)
     {
         // The client unregisters the consumers of a closing channel too; the reconnect loop subscribes those again.
         if (!channel.IsOpen || _stoppingToken.IsCancellationRequested)
@@ -249,7 +257,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         }
     }
 
-    private async Task SubscribeOrCloseAsync(IChannel channel, string queue)
+    private async Task SubscribeOrCloseAsync(DeliveryChannel channel, string queue)
     {
         try
         {
@@ -261,20 +269,12 @@ public sealed class RabbitMqJobConsumer : BackgroundService
             // reconnect loop subscribe on a new channel. Closed under the lock the caller holds: behind another queue's
             // subscribe the close can time out unsent.
             _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; closing the channel to reconnect", queue);
-            _ = DisposeChannelAsync(channel);
+            _ = DisposeChannelAsync(channel.Channel);
         }
     }
 
-    private async Task OnReceivedAsync(object sender, BasicDeliverEventArgs eventArgs)
+    private async Task OnReceivedAsync(DeliveryChannel channel, BasicDeliverEventArgs eventArgs)
     {
-        // Use the channel the delivery arrived on (avoids racing the _channel field during startup).
-        var channel = (sender as AsyncEventingBasicConsumer)?.Channel ?? _channel;
-        if (channel is null)
-        {
-            _logger.LogWarning("RabbitMQ delivery {DeliveryTag} received but the channel is null; skipping", eventArgs.DeliveryTag);
-            return;
-        }
-
         _logger.LogDebug("RabbitMQ delivery received: tag {DeliveryTag}, routingKey '{RoutingKey}', messageId {MessageId}, {Bytes} bytes",
             eventArgs.DeliveryTag, eventArgs.RoutingKey, eventArgs.BasicProperties.MessageId, eventArgs.Body.Length);
 
@@ -287,13 +287,13 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Discarding malformed RabbitMQ job message (delivery tag {DeliveryTag})", eventArgs.DeliveryTag);
-            await TryAckAsync(channel, eventArgs.DeliveryTag);
+            await TryAckAsync(channel.Channel, eventArgs.DeliveryTag);
             return;
         }
 
         if (envelope is null)
         {
-            await TryAckAsync(channel, eventArgs.DeliveryTag);
+            await TryAckAsync(channel.Channel, eventArgs.DeliveryTag);
             return;
         }
 
@@ -310,7 +310,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         {
             _logger.LogInformation("Job {JobId} ({JobType}) was cancelled before start; discarding.", jobId, envelope.JobType);
             await context.Progress.TryCompleteCanceledAsync(_logger, jobId);
-            await TryAckAsync(channel, eventArgs.DeliveryTag);
+            await TryAckAsync(channel.Channel, eventArgs.DeliveryTag);
 
             return;
         }
@@ -333,7 +333,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
             await _dispatcher.Dispatch(attemptEnvelope, context, jobCts.Token);
             dispatched = true;
 
-            await RunChannelOpAsync(async () => await channel.BasicAckAsync(eventArgs.DeliveryTag, multiple: false));
+            await RunChannelOpAsync(async () => await channel.Channel.BasicAckAsync(eventArgs.DeliveryTag, multiple: false));
             acked = true;
             _logger.LogDebug("Completed and acked job {JobId} ({JobType})", jobId, envelope.JobType);
         }
@@ -343,7 +343,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
             // dispatcher leaves it open), then ack and discard. Do NOT re-route to retry/DLQ.
             _logger.LogInformation("Job {JobId} ({JobType}) was cancelled while running; discarding.", jobId, envelope.JobType);
             await context.Progress.TryCompleteCanceledAsync(_logger, jobId);
-            acked = await TryAckAsync(channel, eventArgs.DeliveryTag);
+            acked = await TryAckAsync(channel.Channel, eventArgs.DeliveryTag);
         }
         catch (Exception ex) when (!dispatched)
         {
@@ -376,7 +376,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         }
     }
 
-    private async Task<(bool Acked, bool RetryPublished)> SettleFailedDeliveryAsync(IChannel channel, ulong deliveryTag, JobEnvelope envelope,
+    private async Task<(bool Acked, bool RetryPublished)> SettleFailedDeliveryAsync(DeliveryChannel channel, ulong deliveryTag, JobEnvelope envelope,
         string jobId, Exception ex)
     {
         var outcome = FailureOutcome.ChannelClosed;
@@ -397,12 +397,12 @@ public sealed class RabbitMqJobConsumer : BackgroundService
 
         if (outcome == FailureOutcome.ChannelClosed)
         {
-            _logger.LogWarning(ex, "Job {JobId} ({JobType}) failed after its delivery channel closed; the broker delivers it again", jobId, envelope.JobType);
+            _logger.LogWarning(ex, "The delivery channel of failed job {JobId} ({JobType}) has closed; no copy is sent and the broker delivers it again", jobId, envelope.JobType);
 
             return (false, false);
         }
 
-        return (await TryAckAsync(channel, deliveryTag), outcome == FailureOutcome.Retried);
+        return (await TryAckAsync(channel.Channel, deliveryTag), outcome == FailureOutcome.Retried);
     }
 
     private void LogRoutingFailure(Exception ex, string jobId, string jobType)
@@ -420,7 +420,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
     }
 
     // Left unacked on an open channel, the delivery would stay with this consumer until the broker's consumer timeout.
-    private async Task ReturnToQueueAsync(IChannel channel, ulong deliveryTag)
+    private async Task ReturnToQueueAsync(DeliveryChannel channel, ulong deliveryTag)
     {
         var delaySeconds = _rabbitMqOptions.RetryDelaySeconds;
         var pause = delaySeconds > 0 ? TimeSpan.FromSeconds(delaySeconds) : _reconnectDelay;
@@ -433,7 +433,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
                 return;
             }
 
-            await RunChannelOpAsync(async () => await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: true));
+            await RunChannelOpAsync(async () => await channel.Channel.BasicNackAsync(deliveryTag, multiple: false, requeue: true));
         }
         catch (OperationCanceledException) when (_stoppingToken.IsCancellationRequested)
         {
@@ -516,7 +516,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         => Math.Max(0, envelope.MaxRetryAttempts ?? _jobsOptions.MaxRetryAttempts);
 
     // Does not ack: the caller does, unless the delivery channel had closed.
-    private async Task<FailureOutcome> HandleFailureAsync(IChannel deliveryChannel, JobEnvelope envelope, string jobId, Exception ex)
+    private async Task<FailureOutcome> HandleFailureAsync(DeliveryChannel deliveryChannel, JobEnvelope envelope, string jobId, Exception ex)
     {
         var maxAttempts = MaxRetriesFor(envelope);
 
@@ -552,7 +552,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         return FailureOutcome.SettledWithoutRetry;
     }
 
-    private Task<bool> PublishRetryAsync(IChannel deliveryChannel, string workQueue, BasicProperties properties, byte[] body)
+    private Task<bool> PublishRetryAsync(DeliveryChannel deliveryChannel, string workQueue, BasicProperties properties, byte[] body)
     {
         var delaySeconds = Math.Max(0, _rabbitMqOptions.RetryDelaySeconds);
         if (delaySeconds == 0)
@@ -582,7 +582,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
     }
 
     // Returns false, having published nothing, when the delivery channel has closed.
-    private async Task<bool> PublishCopyAsync(IChannel deliveryChannel, string queue, Func<IChannel, CancellationToken, Task>? declare,
+    private async Task<bool> PublishCopyAsync(DeliveryChannel deliveryChannel, string queue, Func<IChannel, CancellationToken, Task>? declare,
         BasicProperties properties, byte[] body)
     {
         var published = false;
@@ -593,8 +593,8 @@ public sealed class RabbitMqJobConsumer : BackgroundService
                 await declare(channel, token);
             }
 
-            // The broker has already taken the original back, and a copy would run the job twice. Checked here as well:
-            // the connection can drop while this waits for the publish channel.
+            // Once the delivery channel has closed, the broker has taken the original back and a copy would run the job
+            // twice. It can close while this waits for the publish channel.
             if (deliveryChannel.IsOpen)
             {
                 await channel.PublishToQueueAsync(queue, properties, body, token);
@@ -605,7 +605,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         return published;
     }
 
-    private async Task<bool> PublishToDeadLetterAsync(IChannel deliveryChannel, JobEnvelope envelope, string jobId, Exception ex)
+    private async Task<bool> PublishToDeadLetterAsync(DeliveryChannel deliveryChannel, JobEnvelope envelope, string jobId, Exception ex)
     {
         var workQueue = string.IsNullOrEmpty(envelope.Queue) ? _jobsOptions.DefaultQueue : envelope.Queue!;
         var deadLetterQueue = workQueue + _rabbitMqOptions.DeadLetterQueueSuffix;
@@ -657,14 +657,14 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         {
             try
             {
-                await _channel.CloseAsync(cancellationToken);
+                await _channel.Channel.CloseAsync(cancellationToken);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed to close the RabbitMQ channel");
             }
 
-            await DisposeChannelAsync(_channel);
+            await DisposeChannelAsync(_channel.Channel);
             _channel = null;
         }
 

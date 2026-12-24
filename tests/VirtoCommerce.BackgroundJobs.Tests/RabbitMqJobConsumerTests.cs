@@ -116,30 +116,10 @@ public sealed class RabbitMqJobConsumerTests
         Assert.Equal(0, delivery.Acked);
     }
 
-    [Fact]
-    public async Task Delivery_JobFailsAfterItsChannelClosed_PublishesNoCopy()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var delivery = new FakeChannel();
-        var publishing = new FakeChannel();
-        var dispatcher = new FailingDispatcher(() =>
-        {
-            delivery.Mock.SetupGet(x => x.IsOpen).Returns(false);
-
-            return Task.CompletedTask;
-        });
-        await using var host = await ConsumerHost.StartAsync(delivery, dispatcher, new InMemoryJobCancellationStore(), ct, publishing);
-
-        await host.DeliverAsync(deliveryTag: 1, attempt: 1, ct);
-
-        Assert.Equal(1, dispatcher.Runs);
-        Assert.Equal(0, publishing.Published);
-        Assert.Equal(0, delivery.Acked);
-        Assert.Empty(delivery.Nacked);
-    }
-
-    [Fact]
-    public async Task Delivery_ChannelClosesWhileTheCopyWaits_PublishesNoCopy()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the connection is lost and the client has not marked the channel closed yet
+    public async Task Delivery_ChannelClosesWhileTheCopyWaits_PublishesNoCopy(bool onlyConnectionReadsClosed)
     {
         var ct = TestContext.Current.CancellationToken;
         var delivery = new FakeChannel();
@@ -148,7 +128,14 @@ public sealed class RabbitMqJobConsumerTests
                 It.IsAny<IDictionary<string, object?>?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .Returns(() =>
             {
-                delivery.Mock.SetupGet(x => x.IsOpen).Returns(false);
+                if (onlyConnectionReadsClosed)
+                {
+                    delivery.Connection.SetupGet(x => x.IsOpen).Returns(false);
+                }
+                else
+                {
+                    delivery.Mock.SetupGet(x => x.IsOpen).Returns(false);
+                }
 
                 return Task.FromResult(new QueueDeclareOk("delay", 0, 0));
             });
@@ -217,6 +204,7 @@ public sealed class RabbitMqJobConsumerTests
     private sealed class FakeChannel
     {
         public Mock<IChannel> Mock { get; } = new();
+        public Mock<IConnection> Connection { get; } = new();
         public IAsyncBasicConsumer? Consumer { get; private set; }
         public bool AckThrows { get; set; }
         public int Acked { get; private set; }
@@ -230,6 +218,9 @@ public sealed class RabbitMqJobConsumerTests
         public FakeChannel()
         {
             Mock.SetupGet(x => x.IsOpen).Returns(true);
+            Connection.SetupGet(x => x.IsOpen).Returns(true);
+            Connection.Setup(x => x.CreateChannelAsync(It.IsAny<CreateChannelOptions?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Mock.Object);
 
             Mock.Setup(x => x.BasicConsumeAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
                     It.IsAny<IDictionary<string, object?>?>(), It.IsAny<IAsyncBasicConsumer>(), It.IsAny<CancellationToken>()))
@@ -294,19 +285,15 @@ public sealed class RabbitMqJobConsumerTests
         public static async Task<ConsumerHost> StartAsync(FakeChannel channel, IJobDispatcher dispatcher, IJobCancellationStore store, CancellationToken ct,
             FakeChannel? publishChannel = null, int retryDelaySeconds = 0)
         {
-            var connection = new Mock<IRabbitMqConnectionProvider>();
-            connection.Setup(x => x.CreateChannelAsync(It.IsAny<CreateChannelOptions?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(channel.Mock.Object);
-            if (publishChannel is not null)
-            {
-                // The consumer opens its delivery channel first.
-                connection.SetupSequence(x => x.CreateChannelAsync(It.IsAny<CreateChannelOptions?>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(channel.Mock.Object)
-                    .ReturnsAsync(publishChannel.Mock.Object);
-            }
+            var provider = new Mock<IRabbitMqConnectionProvider>();
+            provider.Setup(x => x.GetConnectionAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(channel.Connection.Object);
+            // The provider opens the other channels: the publish one and the one that declares a queue again.
+            provider.Setup(x => x.CreateChannelAsync(It.IsAny<CreateChannelOptions?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((publishChannel ?? channel).Mock.Object);
 
             var consumer = new RabbitMqJobConsumer(
-                connection.Object,
+                provider.Object,
                 dispatcher,
                 new Mock<IPushNotificationManager>().Object,
                 store,
