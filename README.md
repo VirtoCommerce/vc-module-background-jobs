@@ -131,6 +131,9 @@ stores (RabbitMQ queue vs Hangfire SQL). New modules should use the engine-agnos
 - **Upgrade note:** because it defaults to `true`, an existing RabbitMQ-only instance will begin bootstrapping Hangfire
   after upgrade (server on `Worker`/`Both`, `/hangfire`, and SQL schema if `JobStorageType = Database`). Set
   `EnableLegacyHangfire = false` to keep it Hangfire-free.
+- **Switching the provider away from Hangfire:** schedules of this module that are still persisted in the Hangfire
+  storage remove themselves when they next fire. Schedules created through the Hangfire API keep running. All instances
+  sharing one Hangfire storage must use the same provider.
 
 ### Application Settings
 

@@ -150,6 +150,12 @@ public class PlatformStartup : IPlatformStartup, IHasLogger
             services.AddHangfire(config);
             services.AddSingleton<IRecurringJobService, HangfireRecurringJobService>();
             services.AddTransient<HangfireJobExecutor>();
+
+            if (!IsHangfire(options))
+            {
+                // Never RecurringJobInvoker here: the in-process scheduler fires the same job, so it would run twice.
+                services.AddTransient<IRecurringJobInvoker, OrphanedRecurringJobInvoker>();
+            }
         }
 
         // Select the ACTIVE engine (what IBackgroundJob / map-reduce / the agnostic recurring applier route to).
