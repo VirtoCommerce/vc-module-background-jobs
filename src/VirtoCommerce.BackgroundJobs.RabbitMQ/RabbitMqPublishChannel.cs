@@ -69,7 +69,8 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
         await _lock.WaitAsync();
         try
         {
-            await DiscardAsync(Detach());
+            // A shutdown during a broker outage must not hang on the channel.
+            _ = DiscardAsync(Detach());
         }
         finally
         {

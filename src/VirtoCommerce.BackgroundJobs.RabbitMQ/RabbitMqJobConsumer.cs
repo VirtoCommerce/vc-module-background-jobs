@@ -523,7 +523,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
             _channel = null;
         }
 
-        await _publishChannel.DisposeAsync();
+        await _publishChannel.DisposeAsync().AsTask().WaitAsync(cancellationToken);
 
         _channelLock.Dispose();
     }
