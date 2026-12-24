@@ -18,6 +18,8 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
         publisherConfirmationsEnabled: true,
         publisherConfirmationTrackingEnabled: true);
 
+    private static readonly TimeSpan _disposalLimit = TimeSpan.FromSeconds(5);
+
     private readonly IRabbitMqConnectionProvider _connectionProvider;
     private readonly ILogger _logger;
     private readonly TimeSpan _timeLimit;
@@ -66,10 +68,15 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _lock.WaitAsync();
+        // A shutdown during a broker outage must not hang on the channel. A channel still in use after the limit is left
+        // to the connection, which is disposed after this object and closes it.
+        if (!await _lock.WaitAsync(_disposalLimit))
+        {
+            return;
+        }
+
         try
         {
-            // A shutdown during a broker outage must not hang on the channel.
             _ = DiscardAsync(Detach());
         }
         finally
