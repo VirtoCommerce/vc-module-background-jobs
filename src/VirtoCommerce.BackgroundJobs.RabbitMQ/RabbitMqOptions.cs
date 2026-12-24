@@ -27,6 +27,11 @@ public class RabbitMqOptions
     public string VirtualHost { get; set; } = "/";
 
     /// <summary>
+    /// How long one attempt to connect to the broker may take, in seconds (default 10, at least 1).
+    /// </summary>
+    public int ConnectionTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>
     /// Friendly connection name shown in the RabbitMQ management UI.
     /// </summary>
     public string ClientProvidedName { get; set; } = "VirtoCommerce.BackgroundJobs";

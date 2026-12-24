@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -13,10 +15,15 @@ namespace VirtoCommerce.BackgroundJobs.RabbitMQ;
 /// </summary>
 public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
 {
+    private const int _refusalSeconds = 5;
+
     private readonly RabbitMqOptions _options;
     private readonly ILogger<RabbitMqConnectionProvider> _logger;
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private IConnection? _connection;
+    private Exception? _lastFailure;
+    private string? _lastFailedBroker;
+    private long _lastFailedAt;
 
     public RabbitMqConnectionProvider(IOptions<RabbitMqOptions> options, ILogger<RabbitMqConnectionProvider> logger)
     {
@@ -39,6 +46,11 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
                 return _connection;
             }
 
+            if (_lastFailure is not null && Stopwatch.GetElapsedTime(_lastFailedAt) < TimeSpan.FromSeconds(_refusalSeconds))
+            {
+                throw BrokerNotAvailable(_lastFailedBroker!, _lastFailure);
+            }
+
             if (_connection is not null)
             {
                 await _connection.DisposeAsync();
@@ -47,7 +59,7 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
 
             var factory = CreateConnectionFactory();
             _logger.LogInformation("Opening RabbitMQ connection '{ClientName}'", _options.ClientProvidedName);
-            _connection = await factory.CreateConnectionAsync(cancellationToken);
+            _connection = await ConnectAsync(factory, cancellationToken);
             return _connection;
         }
         finally
@@ -60,6 +72,35 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
     {
         var connection = await GetConnectionAsync(cancellationToken);
         return await connection.CreateChannelAsync(options, cancellationToken);
+    }
+
+    // Caller holds _connectionLock.
+    private async Task<IConnection> ConnectAsync(ConnectionFactory factory, CancellationToken cancellationToken)
+    {
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _options.ConnectionTimeoutSeconds)));
+
+        try
+        {
+            var connection = await factory.CreateConnectionAsync(attemptCts.Token);
+            _lastFailure = null;
+
+            return connection;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Never built from the Uri option: it carries the password.
+            _lastFailedBroker = $"{factory.Endpoint.HostName}:{factory.Endpoint.Port}";
+            _lastFailure = ex;
+            _lastFailedAt = Stopwatch.GetTimestamp();
+
+            throw BrokerNotAvailable(_lastFailedBroker, ex);
+        }
+    }
+
+    private static IOException BrokerNotAvailable(string broker, Exception innerException)
+    {
+        return new IOException($"The RabbitMQ broker at {broker} is not available.", innerException);
     }
 
     private ConnectionFactory CreateConnectionFactory()

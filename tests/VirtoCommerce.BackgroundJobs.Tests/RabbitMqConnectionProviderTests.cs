@@ -27,7 +27,7 @@ public class RabbitMqConnectionProviderTests
         _ = AcceptAndStaySilent(listener, accepted);
 
         var provider = new RabbitMqConnectionProvider(
-            Options.Create(new RabbitMqOptions { HostName = "127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port }),
+            Options.Create(new RabbitMqOptions { HostName = "127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port, ConnectionTimeoutSeconds = 1 }),
             NullLogger<RabbitMqConnectionProvider>.Instance);
         using var cancellation = new CancellationTokenSource();
         Task? attempt = null;
