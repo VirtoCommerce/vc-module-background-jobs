@@ -139,6 +139,30 @@ public sealed class RabbitMqJobConsumerTests
     }
 
     [Fact]
+    public async Task Delivery_ChannelClosesWhileTheCopyWaits_PublishesNoCopy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var delivery = new FakeChannel();
+        var publishing = new FakeChannel();
+        publishing.Mock.Setup(x => x.QueueDeclareAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                It.IsAny<IDictionary<string, object?>?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                delivery.Mock.SetupGet(x => x.IsOpen).Returns(false);
+
+                return Task.FromResult(new QueueDeclareOk("delay", 0, 0));
+            });
+        await using var host = await ConsumerHost.StartAsync(delivery, new FailingDispatcher(() => Task.CompletedTask),
+            new InMemoryJobCancellationStore(), ct, publishing, retryDelaySeconds: 1);
+
+        await host.DeliverAsync(deliveryTag: 1, attempt: 1, ct);
+
+        Assert.Equal(0, publishing.Published);
+        Assert.Equal(0, delivery.Acked);
+        Assert.Empty(delivery.Nacked);
+    }
+
+    [Fact]
     public async Task Subscription_CancelledByTheBroker_SubscribesAgain()
     {
         var ct = TestContext.Current.CancellationToken;
