@@ -78,6 +78,20 @@ public class RabbitMqJobEngineTests
     }
 
     [Fact]
+    public async Task Enqueue_AfterChannelReplaced_DeclaresTheQueueAgain()
+    {
+        var first = new FakeChannel();
+        var second = new FakeChannel();
+        var engine = CreateEngine(first, second);
+        await engine.Enqueue(Envelope("a"), new EnqueueOptions(), TestContext.Current.CancellationToken);
+        first.Mock.SetupGet(x => x.IsOpen).Returns(false);
+
+        await engine.Enqueue(Envelope("b"), new EnqueueOptions(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["declare default", "publish default"], second.Operations);
+    }
+
+    [Fact]
     public void ProviderName_Is_RabbitMQ()
     {
         var engine = CreateEngine();
@@ -143,6 +157,7 @@ public class RabbitMqJobEngineTests
     {
         public Mock<IChannel> Mock { get; } = new();
         public List<(string MessageId, string Body)> Published { get; } = [];
+        public List<string> Operations { get; } = [];
         public Func<ReadOnlyMemory<byte>, Exception?> PublishFails { get; set; } = _ => null;
         public Exception? DeclareFails { get; set; }
 
@@ -152,14 +167,20 @@ public class RabbitMqJobEngineTests
 
             Mock.Setup(x => x.QueueDeclareAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
                     It.IsAny<IDictionary<string, object?>?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                .Returns(() => DeclareFails is null
-                    ? Task.FromResult(new QueueDeclareOk("default", 0, 0))
-                    : Task.FromException<QueueDeclareOk>(DeclareFails));
+                .Returns((string queue, bool _, bool _, bool _, IDictionary<string, object?>? _, bool _, bool _, CancellationToken _) =>
+                {
+                    Operations.Add($"declare {queue}");
+
+                    return DeclareFails is null
+                        ? Task.FromResult(new QueueDeclareOk("default", 0, 0))
+                        : Task.FromException<QueueDeclareOk>(DeclareFails);
+                });
 
             Mock.Setup(x => x.BasicPublishAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<BasicProperties>(),
                     It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
-                .Returns((string _, string _, bool _, BasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken _) =>
+                .Returns((string _, string routingKey, bool _, BasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken _) =>
                 {
+                    Operations.Add($"publish {routingKey}");
                     Published.Add((properties.MessageId!, Encoding.UTF8.GetString(body.Span)));
                     var failure = PublishFails(body);
 
