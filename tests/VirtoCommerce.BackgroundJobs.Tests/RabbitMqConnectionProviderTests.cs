@@ -61,6 +61,25 @@ public class RabbitMqConnectionProviderTests
         }
     }
 
+    [Fact]
+    public async Task GetConnectionAsync_BrokerUnreachable_ErrorNamesTheBrokerWithoutThePassword()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        await using var provider = new RabbitMqConnectionProvider(
+            Options.Create(new RabbitMqOptions { Uri = $"amqp://user:s3cret-password@127.0.0.1:{port}/" }),
+            NullLogger<RabbitMqConnectionProvider>.Instance);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => provider.GetConnectionAsync(TestContext.Current.CancellationToken));
+
+        var text = error.ToString();
+        Assert.Contains($"127.0.0.1:{port}", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("s3cret-password", text, StringComparison.Ordinal);
+    }
+
     private static async Task AcceptAndStaySilent(TcpListener listener, ConcurrentBag<TcpClient> accepted)
     {
         try
