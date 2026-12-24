@@ -115,6 +115,28 @@ public sealed class RabbitMqJobConsumerTests
         Assert.Equal(0, delivery.Acked);
     }
 
+    [Fact]
+    public async Task Delivery_JobFailsAfterItsChannelClosed_PublishesNoCopy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var delivery = new FakeChannel();
+        var publishing = new FakeChannel();
+        var dispatcher = new FailingDispatcher(() =>
+        {
+            delivery.Mock.SetupGet(x => x.IsOpen).Returns(false);
+
+            return Task.CompletedTask;
+        });
+        await using var host = await ConsumerHost.StartAsync(delivery, dispatcher, new InMemoryJobCancellationStore(), ct, publishing);
+
+        await host.DeliverAsync(deliveryTag: 1, attempt: 1, ct);
+
+        Assert.Equal(1, dispatcher.Runs);
+        Assert.Equal(0, publishing.Published);
+        Assert.Equal(0, delivery.Acked);
+        Assert.Empty(delivery.Nacked);
+    }
+
     private sealed class FailingDispatcher(Func<Task> onDispatch) : IJobDispatcher
     {
         public int Runs { get; private set; }

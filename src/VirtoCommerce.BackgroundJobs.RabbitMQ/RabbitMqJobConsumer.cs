@@ -251,6 +251,14 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         }
         catch (Exception ex) when (!dispatched)
         {
+            // The broker has already taken the original back; a copy on the publish channel would run the job twice.
+            if (!channel.IsOpen)
+            {
+                _logger.LogWarning(ex, "Job {JobId} ({JobType}) failed after its delivery channel closed; the broker delivers it again", jobId, envelope.JobType);
+
+                return;
+            }
+
             // The handler itself failed: re-route to retry/DLQ, then ack the original — but only if re-routing
             // succeeds, otherwise return it to the queue so the broker redelivers it (no silent loss).
             try
@@ -317,6 +325,11 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         try
         {
             await Task.Delay(pause, _stoppingToken);
+            if (!channel.IsOpen)
+            {
+                return;
+            }
+
             await RunChannelOpAsync(async () => await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: true));
         }
         catch (OperationCanceledException) when (_stoppingToken.IsCancellationRequested)
