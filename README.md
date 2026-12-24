@@ -148,9 +148,9 @@ stores (RabbitMQ queue vs Hangfire SQL). New modules should use the engine-agnos
   `EnableLegacyHangfire = false` to keep it Hangfire-free.
 - **Switching the provider away from Hangfire:** schedules of this module that are persisted in the Hangfire storage
   stay there. When one fires it does nothing, because the active engine schedules the job itself. Delete them on the
-  Recurring Jobs page of `/hangfire` once no instance uses Hangfire any more. Schedules created through the Hangfire API
-  keep running. All instances sharing one Hangfire storage should use the same provider: while they differ, an occurrence
-  can run on both, or on neither when it falls due during the switch.
+  Recurring Jobs page of `/hangfire` once no instance has `Provider = Hangfire`; leave the schedules that modules created
+  through the Hangfire API, they keep running. All instances sharing one Hangfire storage should use the same provider:
+  while they differ, an occurrence can run on both, or on neither when it falls due during the switch.
 
 ### Application Settings
 
