@@ -40,7 +40,7 @@ internal static class RabbitMqPublishing
             await channel.BasicPublishAsync(
                 exchange: string.Empty,
                 routingKey: queue,
-                mandatory: false,
+                mandatory: true,
                 basicProperties: properties,
                 body: body,
                 cancellationToken: cancellationToken);

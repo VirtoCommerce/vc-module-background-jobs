@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 using VirtoCommerce.BackgroundJobs.Core;
 using VirtoCommerce.BackgroundJobs.Core.Cancellation;
 using VirtoCommerce.BackgroundJobs.Core.Models;
@@ -128,9 +129,18 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
             // The broker has one size limit: once the largest message passes the others pass too, and when it is
             // refused nothing of the batch has been sent.
             var largest = messages.MaxBy(x => x.Body.Length)!;
-            await channel.PublishToQueueAsync(largest.Queue, largest.Properties, largest.Body, token);
-            await Task.WhenAll(messages.Where(x => x != largest)
-                .Select(x => channel.PublishToQueueAsync(x.Queue, x.Properties, x.Body, token)));
+            try
+            {
+                await channel.PublishToQueueAsync(largest.Queue, largest.Properties, largest.Body, token);
+                await Task.WhenAll(messages.Where(x => x != largest)
+                    .Select(x => channel.PublishToQueueAsync(x.Queue, x.Properties, x.Body, token)));
+            }
+            catch (PublishException ex) when (ex.IsReturn)
+            {
+                // The queue is gone: declare the queues again on the next publish.
+                _declaredOn = null;
+                throw;
+            }
         });
     }
 
