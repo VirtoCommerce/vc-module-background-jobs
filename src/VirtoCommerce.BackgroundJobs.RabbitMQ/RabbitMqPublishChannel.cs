@@ -78,7 +78,7 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
         }
         catch (OperationCanceledException ex)
         {
-            // A bare cancellation is taken for a cancelled job by callers such as MapCoordinator.
+            // Not a cancellation: nobody asked for one, and callers take it for a cancelled job.
             throw new TimeoutException("The RabbitMQ broker did not answer in time. A message that was already sent may still be accepted.", ex);
         }
     }

@@ -288,7 +288,7 @@ public class RecurringJobsTests
         using var scheduler = new GenericRecurringJobScheduler(
             provider, new ConformanceNoLockService(), NullLogger<GenericRecurringJobScheduler>.Instance);
 
-        // Due every second; a failed enqueue is retried after a pause far longer than the window below.
+        // Due every second, while a failed enqueue waits 10 s: a second attempt within 500 ms is a retry without a pause.
         await scheduler.AddOrUpdate(registration, "* * * * * *", TestContext.Current.CancellationToken);
         await scheduler.StartAsync(CancellationToken.None);
         await attempted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);

@@ -319,7 +319,6 @@ public sealed class RabbitMqJobConsumer : BackgroundService
                 return;
             }
 
-            // The handler itself failed.
             try
             {
                 retryPublished = await HandleFailureAsync(envelope, jobId, ex);
@@ -471,11 +470,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
     private int MaxRetriesFor(JobEnvelope envelope)
         => Math.Max(0, envelope.MaxRetryAttempts ?? _jobsOptions.MaxRetryAttempts);
 
-    /// <summary>
-    /// Re-routes a failed job to a retry, the dead-letter queue or nowhere. Does NOT ack: the caller does once this
-    /// succeeds.
-    /// Returns <c>true</c> when a retry was re-published, <c>false</c> when the job was dead-lettered or dropped.
-    /// </summary>
+    // Does not ack: the caller does, once this succeeds. Returns true when a retry was published.
     private async Task<bool> HandleFailureAsync(JobEnvelope envelope, string jobId, Exception ex)
     {
         var maxAttempts = MaxRetriesFor(envelope);
