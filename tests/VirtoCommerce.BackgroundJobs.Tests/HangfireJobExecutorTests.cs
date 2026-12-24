@@ -27,23 +27,9 @@ namespace VirtoCommerce.BackgroundJobs.Tests;
 [Collection(GlobalJobFiltersCollection.Name)]
 public sealed class HangfireJobExecutorTests : IDisposable
 {
-    private readonly List<object> _originalFilters = GlobalJobFilters.Filters.Select(x => x.Instance).ToList();
+    private readonly HangfireStaticsScope _hangfireStatics = new();
 
-    public HangfireJobExecutorTests()
-    {
-        foreach (var filter in _originalFilters)
-        {
-            GlobalJobFilters.Filters.Remove(filter);
-        }
-    }
-
-    public void Dispose()
-    {
-        foreach (var filter in _originalFilters)
-        {
-            GlobalJobFilters.Filters.Add(filter);
-        }
-    }
+    public void Dispose() => _hangfireStatics.Dispose();
 
     // Without a registered AutomaticRetryAttribute Hangfire never retries, so a per-job value must not promise
     // attempts.

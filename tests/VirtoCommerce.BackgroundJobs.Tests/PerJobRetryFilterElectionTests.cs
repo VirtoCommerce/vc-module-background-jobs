@@ -29,6 +29,49 @@ public sealed class GlobalJobFiltersCollection
 }
 
 /// <summary>
+/// Takes over Hangfire's process-wide filters and log provider with none registered and nothing logged; puts both back
+/// on dispose.
+/// </summary>
+internal sealed class HangfireStaticsScope : IDisposable
+{
+    private readonly List<object> _originalFilters = GlobalJobFilters.Filters.Select(x => x.Instance).ToList();
+    private readonly ILogProvider? _originalLogProvider = ReadLogProvider();
+
+    public HangfireStaticsScope()
+    {
+        // An earlier conformance fixture can leave Hangfire's static log provider bound to a disposed host, and
+        // AutomaticRetryAttribute takes its logger from it.
+        LogProvider.SetCurrentLogProvider(new SilentLogProvider());
+        GlobalJobFilters.Filters.Clear();
+    }
+
+    public void Dispose()
+    {
+        LogProvider.SetCurrentLogProvider(_originalLogProvider!);
+        GlobalJobFilters.Filters.Clear();
+
+        foreach (var filter in _originalFilters)
+        {
+            GlobalJobFilters.Filters.Add(filter);
+        }
+    }
+
+    // Hangfire exposes no getter for its current log provider, and the field is read only so that it can be put back.
+    private static ILogProvider? ReadLogProvider()
+    {
+        var field = typeof(LogProvider).GetField("_currentLogProvider", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(field);
+
+        return (ILogProvider?)field!.GetValue(null);
+    }
+
+    private sealed class SilentLogProvider : ILogProvider
+    {
+        public ILog GetLogger(string name) => new Mock<ILog>().Object;
+    }
+}
+
+/// <summary>
 /// Runs <see cref="PerJobRetryFilterAttribute"/> on a real <see cref="ElectStateContext"/> after the real
 /// <see cref="AutomaticRetryAttribute"/> elected, as Hangfire's state machine does.
 /// </summary>
@@ -40,35 +83,9 @@ public sealed class PerJobRetryFilterElectionTests : IDisposable
     private const int _globalAttempts = 3;
     private const int _jobLimit = 5;
 
-    private readonly List<object> _originalFilters = GlobalJobFilters.Filters.Select(x => x.Instance).ToList();
-    private readonly ILogProvider? _originalLogProvider = ReadLogProvider();
+    private readonly HangfireStaticsScope _hangfireStatics = new();
 
-    public PerJobRetryFilterElectionTests()
-    {
-        // An earlier conformance fixture can leave Hangfire's static log provider bound to a disposed host, and
-        // AutomaticRetryAttribute takes its logger from it.
-        LogProvider.SetCurrentLogProvider(new SilentLogProvider());
-
-        foreach (var filter in _originalFilters)
-        {
-            GlobalJobFilters.Filters.Remove(filter);
-        }
-    }
-
-    public void Dispose()
-    {
-        LogProvider.SetCurrentLogProvider(_originalLogProvider!);
-
-        foreach (var filter in GlobalJobFilters.Filters.Select(x => x.Instance).ToList())
-        {
-            GlobalJobFilters.Filters.Remove(filter);
-        }
-
-        foreach (var filter in _originalFilters)
-        {
-            GlobalJobFilters.Filters.Add(filter);
-        }
-    }
+    public void Dispose() => _hangfireStatics.Dispose();
 
     [Fact]
     public void Failed_ThenDeletedByGlobal_BelowJobLimit_SchedulesRetry()
@@ -113,20 +130,6 @@ public sealed class PerJobRetryFilterElectionTests : IDisposable
         var (context, _) = Elect(retryCountStored: 1, AttemptsExceededAction.Fail, failure, jobLimit: 1);
 
         Assert.Same(failure, context.CandidateState);
-    }
-
-    // Hangfire exposes no getter for its current log provider, and the field is read only so that it can be put back.
-    internal static ILogProvider? ReadLogProvider()
-    {
-        var field = typeof(LogProvider).GetField("_currentLogProvider", BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(field);
-
-        return (ILogProvider?)field!.GetValue(null);
-    }
-
-    internal sealed class SilentLogProvider : ILogProvider
-    {
-        public ILog GetLogger(string name) => new Mock<ILog>().Object;
     }
 
     // Elects through the global filter first, so a Delete is reached as in Hangfire (Failed, then Deleted with the

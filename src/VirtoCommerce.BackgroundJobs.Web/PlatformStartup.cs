@@ -153,7 +153,6 @@ public class PlatformStartup : IPlatformStartup, IHasLogger
 
             if (!IsHangfire(options))
             {
-                // Never RecurringJobInvoker here: the in-process scheduler fires the same job, so it would run twice.
                 services.AddTransient<IRecurringJobInvoker, OrphanedRecurringJobInvoker>();
             }
         }

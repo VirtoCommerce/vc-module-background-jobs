@@ -30,35 +30,26 @@ public class RabbitMqJobEngineTests
             Mock.Of<ILogger<RabbitMqJobEngine>>(),
             cancellationStore ?? Mock.Of<IJobCancellationStore>());
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Enqueue_PeerClosesChannel_OnlyASizeRefusalOfThePublishIsReportedAsTooLarge(bool refusedForSize)
+    [Fact]
+    public async Task Enqueue_PeerRefusesThePublishForSize_ReportsThePayloadAsTooLarge()
     {
-        var channel = new FakeChannel();
-        var close = refusedForSize ? PeerClose(406, 60, 40) : PeerClose(406, 50, 10);
-        if (refusedForSize)
-        {
-            channel.PublishFails = _ => close;
-        }
-        else
-        {
-            channel.DeclareFails = close;
-        }
+        var close = PeerClose(406, 60, 40);
+        var engine = CreateEngine(new FakeChannel { PublishFails = _ => close });
 
-        var engine = CreateEngine(channel);
+        var refusal = await Assert.ThrowsAsync<JobPayloadTooLargeException>(() => engine.Enqueue(Envelope("a"), new EnqueueOptions(), TestContext.Current.CancellationToken));
+
+        Assert.Same(close, refusal.InnerException);
+    }
+
+    [Fact]
+    public async Task Enqueue_PeerClosesTheChannelForAnotherReason_RethrowsIt()
+    {
+        var close = PeerClose(406, 50, 10);
+        var engine = CreateEngine(new FakeChannel { DeclareFails = close });
 
         var thrown = await Assert.ThrowsAnyAsync<Exception>(() => engine.Enqueue(Envelope("a"), new EnqueueOptions(), TestContext.Current.CancellationToken));
 
-        if (refusedForSize)
-        {
-            var refusal = Assert.IsType<JobPayloadTooLargeException>(thrown);
-            Assert.Same(close, refusal.InnerException);
-        }
-        else
-        {
-            Assert.Same(close, thrown);
-        }
+        Assert.Same(close, thrown);
     }
 
     [Fact]

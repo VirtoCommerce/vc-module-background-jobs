@@ -84,9 +84,6 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         _logger = logger;
         _publishChannel = new RabbitMqPublishChannel(connectionProvider, logger, _publishTimeout);
 
-        // The effective dispatch concurrency makes the client hand deliveries to the handler in parallel. Without it
-        // the ctor default (1) would pin the consumer to serial processing and silently override the connection
-        // factory's ConsumerDispatchConcurrency.
         _channelOptions = new CreateChannelOptions(
             publisherConfirmationsEnabled: false,
             publisherConfirmationTrackingEnabled: false,
@@ -419,13 +416,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
 
             var retry = envelope with { Attempt = envelope.Attempt + 1 };
             var workQueue = string.IsNullOrEmpty(retry.Queue) ? _jobsOptions.DefaultQueue : retry.Queue!;
-            var body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(retry, JobJsonSettings.Default));
-            var properties = new BasicProperties
-            {
-                MessageId = jobId,
-                Persistent = true,
-                ContentType = "application/json",
-            };
+            var (properties, body) = RabbitMqPublishing.CreateJobMessage(retry, jobId);
 
             var delaySeconds = Math.Max(0, _rabbitMqOptions.RetryDelaySeconds);
             if (delaySeconds == 0)
@@ -485,20 +476,13 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         // Application-level dead-lettering: declare a durable DLQ and publish the envelope to it via the default
         // exchange. (Done explicitly rather than via x-dead-letter-exchange args so we don't have to redeclare the
         // work queue with different arguments, which RabbitMQ rejects for an existing queue.)
-        var properties = new BasicProperties
+        var (properties, body) = RabbitMqPublishing.CreateJobMessage(envelope, jobId);
+        properties.Headers = new Dictionary<string, object?>
         {
-            MessageId = jobId,
-            Persistent = true,
-            ContentType = "application/json",
-            Headers = new Dictionary<string, object?>
-            {
-                ["x-original-queue"] = workQueue,
-                ["x-attempts"] = envelope.Attempt,
-                ["x-death-reason"] = ex.Message.Truncate(_maxDeathReasonLength),
-            },
+            ["x-original-queue"] = workQueue,
+            ["x-attempts"] = envelope.Attempt,
+            ["x-death-reason"] = ex.Message.Truncate(_maxDeathReasonLength),
         };
-
-        var body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(envelope, JobJsonSettings.Default));
 
         await _publishChannel.RunAsync(async (channel, token) =>
         {

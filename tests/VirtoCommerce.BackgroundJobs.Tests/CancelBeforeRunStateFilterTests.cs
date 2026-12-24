@@ -2,12 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Hangfire;
 using Hangfire.Common;
-using Hangfire.Logging;
 using Hangfire.States;
 using Hangfire.Storage;
 using Moq;
@@ -30,37 +28,16 @@ public sealed class CancelBeforeRunStateFilterTests : IDisposable
 {
     private const string _hangfireJobId = "job-1";
 
-    private readonly List<object> _originalFilters = GlobalJobFilters.Filters.Select(x => x.Instance).ToList();
-    private readonly ILogProvider? _originalLogProvider = PerJobRetryFilterElectionTests.ReadLogProvider();
+    private readonly HangfireStaticsScope _hangfireStatics = new();
 
     private static readonly DateTime _enqueuedAt = new(2026, 11, 24, 10, 0, 0, DateTimeKind.Utc);
 
     public CancelBeforeRunStateFilterTests()
     {
-        // An earlier conformance fixture can leave Hangfire's static log provider bound to a disposed host, and both
-        // the retry attribute and the filter under test take their loggers from it.
-        LogProvider.SetCurrentLogProvider(new PerJobRetryFilterElectionTests.SilentLogProvider());
-        ReplaceFilters([new AutomaticRetryAttribute()]);
+        GlobalJobFilters.Filters.Add(new AutomaticRetryAttribute());
     }
 
-    public void Dispose()
-    {
-        LogProvider.SetCurrentLogProvider(_originalLogProvider!);
-        ReplaceFilters(_originalFilters);
-    }
-
-    private static void ReplaceFilters(IEnumerable<object> filters)
-    {
-        foreach (var filter in GlobalJobFilters.Filters.Select(x => x.Instance).ToList())
-        {
-            GlobalJobFilters.Filters.Remove(filter);
-        }
-
-        foreach (var filter in filters)
-        {
-            GlobalJobFilters.Filters.Add(filter);
-        }
-    }
+    public void Dispose() => _hangfireStatics.Dispose();
 
     private static JobEnvelope CreateEnvelope() => new()
     {

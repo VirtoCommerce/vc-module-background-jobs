@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using Newtonsoft.Json;
 using RabbitMQ.Client;
 using VirtoCommerce.BackgroundJobs.Core;
 using VirtoCommerce.BackgroundJobs.Core.Cancellation;
@@ -97,13 +95,7 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
     private static Message CreateMessage(JobEnvelope envelope)
     {
         var queue = string.IsNullOrEmpty(envelope.Queue) ? "default" : envelope.Queue!;
-        var body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(envelope, JobJsonSettings.Default));
-        var properties = new BasicProperties
-        {
-            MessageId = Guid.NewGuid().ToString("N"),
-            Persistent = true,
-            ContentType = "application/json",
-        };
+        var (properties, body) = RabbitMqPublishing.CreateJobMessage(envelope, Guid.NewGuid().ToString("N"));
 
         return new Message(queue, properties, body);
     }
@@ -118,7 +110,7 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
                 _declaredOn = channel;
             }
 
-            foreach (var queue in messages.Select(x => x.Queue).Distinct(StringComparer.Ordinal))
+            foreach (var queue in messages.Select(x => x.Queue))
             {
                 if (!_declaredQueues.Contains(queue))
                 {

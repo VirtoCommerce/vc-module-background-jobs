@@ -2,12 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Hangfire;
 using Hangfire.AspNetCore;
-using Hangfire.Logging;
 using Hangfire.States;
 using Hangfire.Storage;
 using Microsoft.Extensions.Configuration;
@@ -31,8 +29,7 @@ public sealed class HangfireOrphanedScheduleTests : IDisposable
 {
     private const string _recurringJobId = "orphaned-job";
 
-    private readonly List<object> _originalFilters = GlobalJobFilters.Filters.Select(x => x.Instance).ToList();
-    private readonly ILogProvider? _originalLogProvider = ReadLogProvider();
+    private readonly HangfireStaticsScope _hangfireStatics = new();
     private readonly JobStorage? _originalStorage = ReadCurrentStorage();
 
     private sealed class SamplePayload;
@@ -43,28 +40,9 @@ public sealed class HangfireOrphanedScheduleTests : IDisposable
             => Task.CompletedTask;
     }
 
-    public HangfireOrphanedScheduleTests()
-    {
-        // An earlier conformance fixture can leave Hangfire's static log provider bound to a disposed host, and
-        // AutomaticRetryAttribute takes its logger from it.
-        LogProvider.SetCurrentLogProvider(new SilentLogProvider());
-        ClearFilters();
-    }
-
-    private sealed class SilentLogProvider : ILogProvider
-    {
-        public ILog GetLogger(string name) => new Mock<ILog>().Object;
-    }
-
     public void Dispose()
     {
-        ClearFilters();
-        foreach (var filter in _originalFilters)
-        {
-            GlobalJobFilters.Filters.Add(filter);
-        }
-
-        LogProvider.SetCurrentLogProvider(_originalLogProvider!);
+        _hangfireStatics.Dispose();
         JobStorage.Current = _originalStorage!;
     }
 
@@ -132,22 +110,6 @@ public sealed class HangfireOrphanedScheduleTests : IDisposable
 
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
-    }
-
-    private static void ClearFilters()
-    {
-        foreach (var filter in GlobalJobFilters.Filters.Select(x => x.Instance).ToList())
-        {
-            GlobalJobFilters.Filters.Remove(filter);
-        }
-    }
-
-    private static ILogProvider? ReadLogProvider()
-    {
-        var field = typeof(LogProvider).GetField("_currentLogProvider", BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(field);
-
-        return (ILogProvider?)field!.GetValue(null);
     }
 
     private static JobStorage? ReadCurrentStorage()
