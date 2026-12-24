@@ -27,9 +27,10 @@ public class RabbitMqOptions
     public string VirtualHost { get; set; } = "/";
 
     /// <summary>
-    /// How long one attempt to connect to the broker may take, in seconds (default 10, at least 1); each address of the
-    /// host gets half of it. The client adds up to about 5 s of clean-up to a failed attempt; keep the value well below
-    /// 30, the limit of one publish.
+    /// How long one attempt to connect to the broker may take, in seconds (default 10, at least 1). The client tries one
+    /// IPv6 address of the host, then one IPv4 address, each for half of it. It adds up to about 5 s of clean-up to a
+    /// failed attempt; when the broker stops answering in the middle of the handshake, a failed attempt can take up to
+    /// 20 s in total. Keep the value well below 30, the limit of one publish.
     /// </summary>
     public int ConnectionTimeoutSeconds { get; set; } = 10;
 

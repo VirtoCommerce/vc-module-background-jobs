@@ -81,9 +81,10 @@ public class RabbitMqConnectionProviderTests
         var attempt = provider.GetConnectionAsync(ct);
         using var accepted = await listener.AcceptTcpClientAsync(ct);
 
-        await Assert.ThrowsAsync<IOException>(() => provider.GetConnectionAsync(ct));
+        var refused = provider.GetConnectionAsync(ct);
 
-        Assert.False(attempt.IsCompleted);
+        Assert.True(refused.IsFaulted);
+        await Assert.ThrowsAsync<IOException>(() => refused);
         await Assert.ThrowsAsync<IOException>(() => attempt);
     }
 
