@@ -9,6 +9,8 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Newtonsoft.Json;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 using VirtoCommerce.BackgroundJobs.Core;
 using VirtoCommerce.BackgroundJobs.Core.Cancellation;
 using VirtoCommerce.BackgroundJobs.Core.Models;
@@ -92,6 +94,27 @@ public sealed class RabbitMqJobConsumerTests
         Assert.Equal(1, channel.Acked);
     }
 
+    [Fact]
+    public async Task Delivery_RetryRefusedForSize_ReturnsTheOriginalFromAChannelTheRefusalDidNotClose()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var delivery = new FakeChannel();
+        var publishing = new FakeChannel
+        {
+            PublishFails = new OperationInterruptedException(
+                new ShutdownEventArgs(ShutdownInitiator.Peer, 406, "PRECONDITION_FAILED", classId: 60, methodId: 40)),
+        };
+        await using var host = await ConsumerHost.StartAsync(delivery, new FailingDispatcher(() => Task.CompletedTask),
+            new InMemoryJobCancellationStore(), ct, publishing, retryDelaySeconds: 1);
+
+        await host.DeliverAsync(deliveryTag: 1, attempt: 1, ct);
+
+        Assert.Equal(1, publishing.Published);
+        Assert.Equal(0, delivery.Published);
+        Assert.Equal([(1UL, true)], delivery.Nacked);
+        Assert.Equal(0, delivery.Acked);
+    }
+
     private sealed class FailingDispatcher(Func<Task> onDispatch) : IJobDispatcher
     {
         public int Runs { get; private set; }
@@ -112,6 +135,8 @@ public sealed class RabbitMqJobConsumerTests
         public bool AckThrows { get; set; }
         public int Acked { get; private set; }
         public int Published { get; private set; }
+        public Exception? PublishFails { get; set; }
+        public List<(ulong DeliveryTag, bool Requeue)> Nacked { get; } = [];
 
         public FakeChannel()
         {
@@ -136,13 +161,17 @@ public sealed class RabbitMqJobConsumerTests
                     return ValueTask.CompletedTask;
                 });
 
+            Mock.Setup(x => x.BasicNackAsync(It.IsAny<ulong>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<ulong, bool, bool, CancellationToken>((deliveryTag, _, requeue, _) => Nacked.Add((deliveryTag, requeue)))
+                .Returns(ValueTask.CompletedTask);
+
             Mock.Setup(x => x.BasicPublishAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<BasicProperties>(),
                     It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     Published++;
 
-                    return ValueTask.CompletedTask;
+                    return PublishFails is null ? ValueTask.CompletedTask : ValueTask.FromException(PublishFails);
                 });
         }
     }
@@ -158,18 +187,26 @@ public sealed class RabbitMqJobConsumerTests
             _channel = channel;
         }
 
-        public static async Task<ConsumerHost> StartAsync(FakeChannel channel, IJobDispatcher dispatcher, IJobCancellationStore store, CancellationToken ct)
+        public static async Task<ConsumerHost> StartAsync(FakeChannel channel, IJobDispatcher dispatcher, IJobCancellationStore store, CancellationToken ct,
+            FakeChannel? publishChannel = null, int retryDelaySeconds = 0)
         {
             var connection = new Mock<IRabbitMqConnectionProvider>();
             connection.Setup(x => x.CreateChannelAsync(It.IsAny<CreateChannelOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(channel.Mock.Object);
+            if (publishChannel is not null)
+            {
+                // The consumer opens its delivery channel first.
+                connection.SetupSequence(x => x.CreateChannelAsync(It.IsAny<CreateChannelOptions?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(channel.Mock.Object)
+                    .ReturnsAsync(publishChannel.Mock.Object);
+            }
 
             var consumer = new RabbitMqJobConsumer(
                 connection.Object,
                 dispatcher,
                 new Mock<IPushNotificationManager>().Object,
                 store,
-                Options.Create(new RabbitMqOptions { RetryDelaySeconds = 0 }),
+                Options.Create(new RabbitMqOptions { RetryDelaySeconds = retryDelaySeconds }),
                 Options.Create(new BackgroundJobsOptions { DefaultQueue = "default", MaxRetryAttempts = 3 }),
                 NullLogger<RabbitMqJobConsumer>.Instance);
 

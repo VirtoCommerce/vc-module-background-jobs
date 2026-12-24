@@ -94,7 +94,7 @@ When `Provider` is `RabbitMQ`, the engine publishes each job as a persistent mes
 in-process consumer (running when `Mode` is `Worker`/`Both`) drains it and dispatches the handler, retrying a
 failed job by re-publishing with an incremented attempt up to `MaxRetryAttempts`. Once retries are exhausted the
 job is routed to a dead-letter queue (`{queue}.dlq`, carrying `x-original-queue`/`x-attempts`/`x-death-reason`
-headers) for inspection or replay — or dropped if `UseDeadLetterQueue` is `false`. RabbitMQ keeps no job ledger, so
+headers) for inspection or replay — or dropped if `UseDeadLetterQueue` is `false`. When the broker does not accept the retry or dead-letter copy, the original goes back to its queue after a pause and runs again with the same attempt, so the job is not lost; if the copy is larger than the broker's `max_message_size`, that repeats until the limit is raised. RabbitMQ keeps no job ledger, so
 `GET api/platform/jobs/{id}` treats every id as unknown (reported as a completed job, so status pollers stop rather
 than hang) and job deletion is unsupported — observe jobs via progress notifications instead.
 

@@ -7,8 +7,6 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using RabbitMQ.Client;
-using RabbitMQ.Client.Events;
-using RabbitMQ.Client.Exceptions;
 using VirtoCommerce.BackgroundJobs.Core;
 using VirtoCommerce.BackgroundJobs.Core.Cancellation;
 using VirtoCommerce.BackgroundJobs.Core.Models;
@@ -39,10 +37,6 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
     private static readonly CreateChannelOptions _publishChannelOptions = new(
         publisherConfirmationsEnabled: true,
         publisherConfirmationTrackingEnabled: true);
-
-    private const ushort _preconditionFailed = 406;
-    private const ushort _basicClassId = 60;
-    private const ushort _publishMethodId = 40;
 
     private readonly IRabbitMqConnectionProvider _connectionProvider;
     private readonly ILogger<RabbitMqJobEngine> _logger;
@@ -152,8 +146,9 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
             var largest = messages.MaxBy(x => x.Body.Length)!;
             try
             {
-                await PublishAsync(channel, largest, publishToken);
-                await Task.WhenAll(messages.Where(x => x != largest).Select(x => PublishAsync(channel, x, publishToken)));
+                await channel.PublishToQueueAsync(largest.Queue, largest.Properties, largest.Body, publishToken);
+                await Task.WhenAll(messages.Where(x => x != largest)
+                    .Select(x => channel.PublishToQueueAsync(x.Queue, x.Properties, x.Body, publishToken)));
             }
             catch (OperationCanceledException)
             {
@@ -166,35 +161,6 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
         {
             _publishLock.Release();
         }
-    }
-
-    private static async Task PublishAsync(IChannel channel, Message message, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await channel.BasicPublishAsync(
-                exchange: string.Empty,
-                routingKey: message.Queue,
-                mandatory: false,
-                basicProperties: message.Properties,
-                body: message.Body,
-                cancellationToken: cancellationToken);
-        }
-        catch (OperationInterruptedException ex) when (IsSizeRefusal(ex.ShutdownReason))
-        {
-            throw new JobPayloadTooLargeException(message.Body.Length, ex);
-        }
-    }
-
-    private static bool IsSizeRefusal(ShutdownEventArgs? reason)
-    {
-        return reason is
-        {
-            Initiator: ShutdownInitiator.Peer,
-            ReplyCode: _preconditionFailed,
-            ClassId: _basicClassId,
-            MethodId: _publishMethodId,
-        };
     }
 
     // Caller holds _publishLock.
