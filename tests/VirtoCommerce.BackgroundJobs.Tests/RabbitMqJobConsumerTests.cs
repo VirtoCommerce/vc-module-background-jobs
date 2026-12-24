@@ -165,16 +165,16 @@ public sealed class RabbitMqJobConsumerTests
         var ct = TestContext.Current.CancellationToken;
         var channel = new FakeChannel();
         await using var host = await ConsumerHost.StartAsync(channel, new FailingDispatcher(() => Task.CompletedTask),
-            new InMemoryJobCancellationStore(), ct);
+            new InMemoryJobCancellationStore(), ct, publishChannel: new FakeChannel());
         channel.ConsumeFails = new TimeoutException("the broker did not answer");
 
         await channel.Consumer!.HandleBasicCancelAsync("tag", ct);
-        for (var i = 0; i < 400 && channel.Aborted == 0; i++)
+        for (var i = 0; i < 400 && channel.Disposed == 0; i++)
         {
             await Task.Delay(25, ct);
         }
 
-        Assert.Equal(1, channel.Aborted);
+        Assert.Equal(1, channel.Disposed);
     }
 
     private sealed class FailingDispatcher(Func<Task> onDispatch) : IJobDispatcher
@@ -196,7 +196,7 @@ public sealed class RabbitMqJobConsumerTests
         public IAsyncBasicConsumer? Consumer { get; private set; }
         public bool AckThrows { get; set; }
         public int Acked { get; private set; }
-        public int Aborted { get; private set; }
+        public int Disposed { get; private set; }
         public Exception? ConsumeFails { get; set; }
         public int Published { get; private set; }
         public int Subscribed { get; private set; }
@@ -220,13 +220,12 @@ public sealed class RabbitMqJobConsumerTests
                     })
                 .Returns(() => ConsumeFails is null ? Task.FromResult("tag") : Task.FromException<string>(ConsumeFails));
 
-            Mock.Setup(x => x.CloseAsync(It.IsAny<ushort>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
+            Mock.Setup(x => x.DisposeAsync())
                 .Returns(() =>
                 {
-                    Aborted++;
-                    Mock.SetupGet(x => x.IsOpen).Returns(false);
+                    Disposed++;
 
-                    return Task.CompletedTask;
+                    return ValueTask.CompletedTask;
                 });
 
             Mock.Setup(x => x.BasicAckAsync(It.IsAny<ulong>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))

@@ -158,8 +158,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         }
     }
 
-    // Without automatic recovery, disposal throws a TimeoutException after 5 s when the broker has closed the channel
-    // while a handler still runs.
+    // Never throws: that would replace the error being handled, or cut the shutdown's clean-up short.
     private async Task DisposeChannelAsync(IChannel channel)
     {
         try
@@ -169,18 +168,6 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to dispose a RabbitMQ channel");
-        }
-    }
-
-    private async Task AbortChannelAsync(IChannel channel)
-    {
-        try
-        {
-            await channel.AbortAsync();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to abort a RabbitMQ channel");
         }
     }
 
@@ -233,17 +220,21 @@ public sealed class RabbitMqJobConsumer : BackgroundService
                         await DeclareQueueAsync(declaring, queue, _stoppingToken);
                     }
 
-                    try
+                    await RunChannelOpAsync(async () =>
                     {
-                        await RunChannelOpAsync(() => SubscribeAsync(channel, queue, _stoppingToken));
-                    }
-                    catch (Exception ex) when (!_stoppingToken.IsCancellationRequested)
-                    {
-                        // The broker may have registered the consumer after all, and jobs delivered to it would run
-                        // nowhere: let the reconnect loop subscribe on a new channel.
-                        _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; closing the channel to reconnect", queue);
-                        _ = AbortChannelAsync(channel);
-                    }
+                        try
+                        {
+                            await SubscribeAsync(channel, queue, _stoppingToken);
+                        }
+                        catch (Exception ex) when (!_stoppingToken.IsCancellationRequested)
+                        {
+                            // The broker may have registered the consumer after all, and jobs delivered to it would run
+                            // nowhere: let the reconnect loop subscribe on a new channel. Closed under the lock: behind
+                            // another queue's subscribe the close can time out unsent.
+                            _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; closing the channel to reconnect", queue);
+                            _ = DisposeChannelAsync(channel);
+                        }
+                    });
 
                     return;
                 }
@@ -620,7 +611,15 @@ public sealed class RabbitMqJobConsumer : BackgroundService
 
         if (_channel is not null)
         {
-            await _channel.CloseAsync(cancellationToken);
+            try
+            {
+                await _channel.CloseAsync(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to close the RabbitMQ channel");
+            }
+
             await DisposeChannelAsync(_channel);
             _channel = null;
         }
