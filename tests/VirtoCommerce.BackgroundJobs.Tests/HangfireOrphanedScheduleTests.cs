@@ -47,7 +47,7 @@ public sealed class HangfireOrphanedScheduleTests : IDisposable
     }
 
     [Fact]
-    public async Task PersistedSchedule_FiringUnderRabbitMq_IsRemovedWithoutEnqueue()
+    public async Task PersistedSchedule_FiringUnderRabbitMq_SucceedsWithoutEnqueueAndStays()
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -92,7 +92,7 @@ public sealed class HangfireOrphanedScheduleTests : IDisposable
         Assert.Empty(backgroundJob.Invocations);
         Assert.Empty(jobEngine.Invocations);
         using var connection = storage.GetConnection();
-        Assert.DoesNotContain(connection.GetRecurringJobs(), x => x.Id == _recurringJobId);
+        Assert.Contains(connection.GetRecurringJobs(), x => x.Id == _recurringJobId);
     }
 
     // Returns the last state seen when the job does not finish in time.
