@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Hangfire;
@@ -19,11 +20,41 @@ using JobOutcome = VirtoCommerce.Platform.Core.Jobs.JobOutcome;
 
 namespace VirtoCommerce.BackgroundJobs.Tests;
 
-public class CancelBeforeRunStateFilterTests
+/// <summary>
+/// The attempt total comes from the <see cref="AutomaticRetryAttribute"/> in <see cref="GlobalJobFilters"/>, hence the
+/// collection and a registration of its own.
+/// </summary>
+[Collection(GlobalJobFiltersCollection.Name)]
+public sealed class CancelBeforeRunStateFilterTests : IDisposable
 {
     private const string _hangfireJobId = "job-1";
 
+    private readonly List<object> _originalFilters = GlobalJobFilters.Filters.Select(x => x.Instance).ToList();
+
     private static readonly DateTime _enqueuedAt = new(2026, 11, 24, 10, 0, 0, DateTimeKind.Utc);
+
+    public CancelBeforeRunStateFilterTests()
+    {
+        ReplaceFilters([new AutomaticRetryAttribute()]);
+    }
+
+    public void Dispose()
+    {
+        ReplaceFilters(_originalFilters);
+    }
+
+    private static void ReplaceFilters(IEnumerable<object> filters)
+    {
+        foreach (var filter in GlobalJobFilters.Filters.Select(x => x.Instance).ToList())
+        {
+            GlobalJobFilters.Filters.Remove(filter);
+        }
+
+        foreach (var filter in filters)
+        {
+            GlobalJobFilters.Filters.Add(filter);
+        }
+    }
 
     private static JobEnvelope CreateEnvelope() => new()
     {
