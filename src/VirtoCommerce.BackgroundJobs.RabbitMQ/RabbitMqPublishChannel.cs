@@ -46,7 +46,7 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
             {
                 // Not awaited: closing a channel waits for a connection recovery in progress.
                 _ = DiscardAsync(Detach());
-                _channel = await _connectionProvider.CreateChannelAsync(_channelOptions, limit.Token);
+                _channel = await OpenAsync(limit.Token);
             }
 
             await operation(_channel, limit.Token);
@@ -75,6 +75,33 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
         finally
         {
             _lock.Release();
+        }
+    }
+
+    private async Task<IChannel> OpenAsync(CancellationToken cancellationToken)
+    {
+        var opening = _connectionProvider.CreateChannelAsync(_channelOptions, cancellationToken);
+        try
+        {
+            // The client's clean-up after a failed open does not observe the token.
+            return await opening.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = DiscardWhenOpenedAsync(opening);
+            throw;
+        }
+    }
+
+    private async Task DiscardWhenOpenedAsync(Task<IChannel> opening)
+    {
+        try
+        {
+            await DiscardAsync(await opening);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "An abandoned attempt to open a RabbitMQ publish channel failed");
         }
     }
 
