@@ -143,21 +143,10 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         {
             await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: _rabbitMqOptions.EffectivePrefetchCount(), global: false, cancellationToken);
 
-            var consumer = new AsyncEventingBasicConsumer(channel);
-            consumer.ReceivedAsync += OnReceivedAsync;
-
             foreach (var queue in GetQueues())
             {
-                await channel.QueueDeclareAsync(
-                    queue: queue,
-                    durable: true,
-                    exclusive: false,
-                    autoDelete: false,
-                    arguments: null,
-                    cancellationToken: cancellationToken);
-
-                var consumerTag = await channel.BasicConsumeAsync(queue, autoAck: false, consumer: consumer, cancellationToken: cancellationToken);
-                _logger.LogInformation("RabbitMQ consumer '{ConsumerTag}' subscribed to queue '{Queue}'", consumerTag, queue);
+                await DeclareQueueAsync(channel, queue, cancellationToken);
+                await SubscribeAsync(channel, queue, cancellationToken);
             }
 
             _channel = channel;
@@ -166,6 +155,77 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         {
             await channel.DisposeAsync();
             throw;
+        }
+    }
+
+    private static Task DeclareQueueAsync(IChannel channel, string queue, CancellationToken cancellationToken)
+    {
+        return channel.QueueDeclareAsync(
+            queue: queue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: null,
+            cancellationToken: cancellationToken);
+    }
+
+    private async Task SubscribeAsync(IChannel channel, string queue, CancellationToken cancellationToken)
+    {
+        var consumer = new AsyncEventingBasicConsumer(channel);
+        consumer.ReceivedAsync += OnReceivedAsync;
+        consumer.UnregisteredAsync += (_, _) =>
+        {
+            // Not awaited: the pause between attempts would hold a dispatch slot of the running jobs.
+            _ = ResubscribeAsync(channel, queue);
+
+            return Task.CompletedTask;
+        };
+
+        var consumerTag = await channel.BasicConsumeAsync(queue, autoAck: false, consumer: consumer, cancellationToken: cancellationToken);
+        _logger.LogInformation("RabbitMQ consumer '{ConsumerTag}' subscribed to queue '{Queue}'", consumerTag, queue);
+    }
+
+    private async Task ResubscribeAsync(IChannel channel, string queue)
+    {
+        // The client unregisters the consumers of a closing channel too; the reconnect loop subscribes those again.
+        if (!channel.IsOpen || _stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _logger.LogWarning("The broker cancelled the consumer of queue '{Queue}'; subscribing again", queue);
+
+        try
+        {
+            while (channel.IsOpen && !_stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    // Not on the delivery channel: a refused declare closes the channel, and that one holds unacked jobs.
+                    await using (var declaring = await _connectionProvider.CreateChannelAsync(cancellationToken: _stoppingToken))
+                    {
+                        await DeclareQueueAsync(declaring, queue, _stoppingToken);
+                    }
+
+                    await RunChannelOpAsync(() => SubscribeAsync(channel, queue, _stoppingToken));
+
+                    return;
+                }
+                catch (Exception ex) when (!_stoppingToken.IsCancellationRequested)
+                {
+                    _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; retrying in {Delay}s", queue, _reconnectDelay.TotalSeconds);
+                    await Task.Delay(_reconnectDelay, _stoppingToken);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_stoppingToken.IsCancellationRequested)
+        {
+            // expected at shutdown
+        }
+        catch (Exception ex)
+        {
+            // Nobody awaits this task.
+            _logger.LogError(ex, "Gave up subscribing to queue '{Queue}' again", queue);
         }
     }
 

@@ -100,7 +100,8 @@ replay — or dropped if `UseDeadLetterQueue` is `false`. If the broker refuses 
 not confirm it within 30 s, the original returns to its queue after a pause and runs again with the same attempt. If
 the broker had taken the unconfirmed copy after all, both run, so handlers must be idempotent. A copy larger than the
 broker's `max_message_size` repeats this until the limit is raised, and holds a consumer slot during each pause: as
-many such jobs as `PrefetchCount` hold up the rest of the queue. RabbitMQ keeps no job ledger, so `GET
+many such jobs as `PrefetchCount` hold up the rest of the queue. If a queue is deleted on the broker, its waiting jobs
+are lost; the consumer declares the queue and subscribes to it again. RabbitMQ keeps no job ledger, so `GET
 api/platform/jobs/{id}` treats every id as unknown (reported as a completed job, so status pollers stop rather than
 hang) and job deletion is unsupported — observe jobs via progress notifications instead.
 

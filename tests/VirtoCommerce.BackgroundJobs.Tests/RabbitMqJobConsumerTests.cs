@@ -138,6 +138,27 @@ public sealed class RabbitMqJobConsumerTests
         Assert.Empty(delivery.Nacked);
     }
 
+    [Fact]
+    public async Task Subscription_CancelledByTheBroker_SubscribesAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var channel = new FakeChannel();
+        var dispatcher = new FailingDispatcher(() => Task.CompletedTask);
+        await using var host = await ConsumerHost.StartAsync(channel, dispatcher, new InMemoryJobCancellationStore(), ct);
+        var cancelled = channel.Consumer!;
+
+        await cancelled.HandleBasicCancelAsync("tag", ct);
+        for (var i = 0; i < 400 && channel.Subscribed < 2; i++)
+        {
+            await Task.Delay(25, ct);
+        }
+
+        Assert.Equal(2, channel.Subscribed);
+        Assert.NotSame(cancelled, channel.Consumer);
+        await host.DeliverAsync(deliveryTag: 1, attempt: 1, ct);
+        Assert.Equal(1, dispatcher.Runs);
+    }
+
     private sealed class FailingDispatcher(Func<Task> onDispatch) : IJobDispatcher
     {
         public int Runs { get; private set; }
@@ -158,6 +179,7 @@ public sealed class RabbitMqJobConsumerTests
         public bool AckThrows { get; set; }
         public int Acked { get; private set; }
         public int Published { get; private set; }
+        public int Subscribed { get; private set; }
         public Exception? PublishFails { get; set; }
         public List<(ulong DeliveryTag, bool Requeue)> Nacked { get; } = [];
 
@@ -168,7 +190,14 @@ public sealed class RabbitMqJobConsumerTests
             Mock.Setup(x => x.BasicConsumeAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
                     It.IsAny<IDictionary<string, object?>?>(), It.IsAny<IAsyncBasicConsumer>(), It.IsAny<CancellationToken>()))
                 .Callback<string, bool, string, bool, bool, IDictionary<string, object?>?, IAsyncBasicConsumer, CancellationToken>(
-                    (_, _, _, _, _, _, consumer, _) => Consumer = consumer)
+                    (queue, _, _, _, _, _, consumer, _) =>
+                    {
+                        Consumer = consumer;
+                        if (queue == "default")
+                        {
+                            Subscribed++;
+                        }
+                    })
                 .ReturnsAsync("tag");
 
             Mock.Setup(x => x.BasicAckAsync(It.IsAny<ulong>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
