@@ -27,7 +27,8 @@ public class RabbitMqOptions
     public string VirtualHost { get; set; } = "/";
 
     /// <summary>
-    /// How long one attempt to connect to the broker may take, in seconds (default 10, at least 1).
+    /// How long one attempt to connect to the broker may take, in seconds (default 10, at least 1). The client adds up to
+    /// about 5 s of clean-up to a failed attempt; keep the value well below 30, the limit of one publish.
     /// </summary>
     public int ConnectionTimeoutSeconds { get; set; } = 10;
 

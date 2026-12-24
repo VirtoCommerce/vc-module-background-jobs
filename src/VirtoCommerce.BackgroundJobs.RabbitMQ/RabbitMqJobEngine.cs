@@ -72,10 +72,9 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
     }
 
     /// <summary>
-    /// Bulk publish under a single channel-lock acquisition: publish the largest message and await its confirmation,
-    /// then issue the rest and await their confirmations together, so the confirms pipeline instead of paying one full
-    /// round-trip per message (the dominant cost of looping <see cref="Enqueue"/>). Atomic w.r.t. the caller's token,
-    /// like <see cref="Enqueue"/>.
+    /// Bulk publish under a single channel-lock acquisition: the confirmations are awaited together, so they pipeline
+    /// instead of paying one full round-trip per message (the dominant cost of looping <see cref="Enqueue"/>). Atomic
+    /// w.r.t. the caller's token, like <see cref="Enqueue"/>.
     /// </summary>
     public async Task<IReadOnlyList<string>> EnqueueBatch(IReadOnlyCollection<JobEnvelope> envelopes, EnqueueOptions options, CancellationToken cancellationToken = default)
     {

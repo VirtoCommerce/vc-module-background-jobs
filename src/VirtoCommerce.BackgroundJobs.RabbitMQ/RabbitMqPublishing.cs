@@ -16,7 +16,6 @@ internal static class RabbitMqPublishing
     private const ushort _basicClassId = 60;
     private const ushort _publishMethodId = 40;
 
-    /// <summary>The message that carries a job.</summary>
     public static (BasicProperties Properties, byte[] Body) CreateJobMessage(JobEnvelope envelope, string jobId)
     {
         var properties = new BasicProperties
@@ -30,7 +29,6 @@ internal static class RabbitMqPublishing
         return (properties, body);
     }
 
-    /// <summary>Publishes to a queue through the default exchange.</summary>
     /// <exception cref="JobPayloadTooLargeException">The broker refused the message for its size.</exception>
     public static async Task PublishToQueueAsync(this IChannel channel, string queue, BasicProperties properties, byte[] body,
         CancellationToken cancellationToken = default)
