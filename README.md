@@ -847,7 +847,9 @@ selector the same way without duplicating string comparisons.
 
 Because the facade (`IBackgroundJob`) takes `IJobEngine` as an **optional** dependency, the platform boots even with
 no engine: enqueue then throws `BackgroundJobEngineNotInstalledException` with an actionable message, and declared
-recurring jobs are skipped with a warning. On startup the host module logs whether the active engine's `ProviderName`
+recurring jobs are skipped with a warning. An engine whose broker refuses a job for its size throws
+`JobPayloadTooLargeException` (`VirtoCommerce.BackgroundJobs.Core`), as the RabbitMQ engine does: the same message is
+refused on every attempt, so shrink the payload. On startup the host module logs whether the active engine's `ProviderName`
 matches the configured `Provider`, and a **`Background jobs` health check** reports on `/health` (Unhealthy when no
 engine is registered, Degraded on a provider/engine mismatch) — so a missing or mis-named custom engine is easy to spot.
 

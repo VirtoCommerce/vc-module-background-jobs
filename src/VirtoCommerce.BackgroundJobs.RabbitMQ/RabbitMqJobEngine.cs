@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 using VirtoCommerce.BackgroundJobs.Core;
 using VirtoCommerce.BackgroundJobs.Core.Cancellation;
 using VirtoCommerce.BackgroundJobs.Core.Models;
@@ -37,6 +40,10 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
         publisherConfirmationsEnabled: true,
         publisherConfirmationTrackingEnabled: true);
 
+    private const ushort _preconditionFailed = 406;
+    private const ushort _basicClassId = 60;
+    private const ushort _publishMethodId = 40;
+
     private readonly IRabbitMqConnectionProvider _connectionProvider;
     private readonly ILogger<RabbitMqJobEngine> _logger;
     private readonly IJobCancellationStore _cancellationStore;
@@ -67,17 +74,54 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
         // A publish is sub-millisecond; a stuck broker is bounded by _publishTimeout below.
         cancellationToken.ThrowIfCancellationRequested();
 
-        var queue = string.IsNullOrEmpty(envelope.Queue) ? "default" : envelope.Queue!;
-        var jobId = Guid.NewGuid().ToString("N");
-        var body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(envelope, JobJsonSettings.Default));
+        var message = CreateMessage(envelope);
+        var jobId = message.Properties.MessageId!;
 
+        await PublishUnderLockAsync([message]);
+
+        _logger.LogInformation("Published job {JobId} ({JobType}) to RabbitMQ queue '{Queue}' (broker confirmed)", jobId, envelope.JobType, message.Queue);
+
+        return jobId;
+    }
+
+    /// <summary>
+    /// Bulk publish under a single channel-lock acquisition: publish the largest message and await its confirmation,
+    /// then issue the rest and await their confirmations together, so the confirms pipeline instead of paying one full
+    /// round-trip per message (the dominant cost of looping <see cref="Enqueue"/>). Atomic w.r.t. the caller's token,
+    /// like <see cref="Enqueue"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> EnqueueBatch(IReadOnlyCollection<JobEnvelope> envelopes, EnqueueOptions options, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (envelopes.Count == 0)
+        {
+            return [];
+        }
+
+        var messages = envelopes.Select(CreateMessage).ToList();
+
+        await PublishUnderLockAsync(messages);
+
+        _logger.LogInformation("Batch-published {Count} jobs to RabbitMQ (broker confirmed)", messages.Count);
+        return messages.Select(x => x.Properties.MessageId!).ToList();
+    }
+
+    private static Message CreateMessage(JobEnvelope envelope)
+    {
+        var queue = string.IsNullOrEmpty(envelope.Queue) ? "default" : envelope.Queue!;
+        var body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(envelope, JobJsonSettings.Default));
         var properties = new BasicProperties
         {
-            MessageId = jobId,
+            MessageId = Guid.NewGuid().ToString("N"),
             Persistent = true,
             ContentType = "application/json",
         };
 
+        return new Message(queue, properties, body);
+    }
+
+    private async Task PublishUnderLockAsync(IReadOnlyList<Message> messages)
+    {
         // The channel isn't thread-safe; serialize publishes (and the lazy declare) on the shared channel. Use a local
         // timeout token (NOT the caller's) so the publish runs to completion regardless of the request's lifetime.
         using var publishCts = new CancellationTokenSource(_publishTimeout);
@@ -88,89 +132,95 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
         {
             var channel = await EnsureChannelAsync(publishToken);
 
-            if (!_declaredQueues.Contains(queue))
+            foreach (var queue in messages.Select(x => x.Queue).Distinct(StringComparer.Ordinal))
             {
-                await channel.QueueDeclareAsync(
-                    queue: queue,
-                    durable: true,
-                    exclusive: false,
-                    autoDelete: false,
-                    arguments: null,
-                    cancellationToken: publishToken);
-                _declaredQueues.Add(queue);
-            }
-
-            await channel.BasicPublishAsync(
-                exchange: string.Empty,
-                routingKey: queue,
-                mandatory: false,
-                basicProperties: properties,
-                body: body,
-                cancellationToken: publishToken);
-        }
-        finally
-        {
-            _publishLock.Release();
-        }
-
-        _logger.LogInformation("Published job {JobId} ({JobType}) to RabbitMQ queue '{Queue}' (broker confirmed)", jobId, envelope.JobType, queue);
-
-        return jobId;
-    }
-
-    /// <summary>
-    /// Bulk publish under a single channel-lock acquisition: issue every publish first, then await all publisher
-    /// confirmations together, so the confirms pipeline instead of paying one full round-trip per message (the
-    /// dominant cost of looping <see cref="Enqueue"/>). Atomic w.r.t. the caller's token, like <see cref="Enqueue"/>.
-    /// </summary>
-    public async Task<IReadOnlyList<string>> EnqueueBatch(IReadOnlyCollection<JobEnvelope> envelopes, EnqueueOptions options, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (envelopes.Count == 0)
-        {
-            return [];
-        }
-
-        using var publishCts = new CancellationTokenSource(_publishTimeout);
-        var publishToken = publishCts.Token;
-
-        var ids = new List<string>(envelopes.Count);
-        var confirmations = new List<Task>(envelopes.Count);
-
-        await _publishLock.WaitAsync(publishToken);
-        try
-        {
-            var channel = await EnsureChannelAsync(publishToken);
-
-            foreach (var envelope in envelopes)
-            {
-                var queue = string.IsNullOrEmpty(envelope.Queue) ? "default" : envelope.Queue!;
                 if (!_declaredQueues.Contains(queue))
                 {
-                    await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false, arguments: null, cancellationToken: publishToken);
+                    await channel.QueueDeclareAsync(
+                        queue: queue,
+                        durable: true,
+                        exclusive: false,
+                        autoDelete: false,
+                        arguments: null,
+                        cancellationToken: publishToken);
                     _declaredQueues.Add(queue);
                 }
-
-                var jobId = Guid.NewGuid().ToString("N");
-                ids.Add(jobId);
-                var body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(envelope, JobJsonSettings.Default));
-                var properties = new BasicProperties { MessageId = jobId, Persistent = true, ContentType = "application/json" };
-
-                // Issue the publish but defer awaiting its confirmation — collect them so confirms pipeline.
-                confirmations.Add(channel.BasicPublishAsync(
-                    exchange: string.Empty, routingKey: queue, mandatory: false,
-                    basicProperties: properties, body: body, cancellationToken: publishToken).AsTask());
             }
 
-            await Task.WhenAll(confirmations);
+            // The broker has one size limit: once the largest message passes the others pass too, and when it is
+            // refused nothing of the batch has been sent.
+            var largest = messages.MaxBy(x => x.Body.Length)!;
+            try
+            {
+                await PublishAsync(channel, largest, publishToken);
+                await Task.WhenAll(messages.Where(x => x != largest).Select(x => PublishAsync(channel, x, publishToken)));
+            }
+            catch (OperationCanceledException)
+            {
+                // A late refusal of the abandoned publish would be reported for the next job on this channel.
+                DiscardChannel();
+                throw;
+            }
         }
         finally
         {
             _publishLock.Release();
         }
+    }
 
-        _logger.LogInformation("Batch-published {Count} jobs to RabbitMQ (broker confirmed)", ids.Count);
-        return ids;
+    private static async Task PublishAsync(IChannel channel, Message message, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await channel.BasicPublishAsync(
+                exchange: string.Empty,
+                routingKey: message.Queue,
+                mandatory: false,
+                basicProperties: message.Properties,
+                body: message.Body,
+                cancellationToken: cancellationToken);
+        }
+        catch (OperationInterruptedException ex) when (IsSizeRefusal(ex.ShutdownReason))
+        {
+            throw new JobPayloadTooLargeException(message.Body.Length, ex);
+        }
+    }
+
+    private static bool IsSizeRefusal(ShutdownEventArgs? reason)
+    {
+        return reason is
+        {
+            Initiator: ShutdownInitiator.Peer,
+            ReplyCode: _preconditionFailed,
+            ClassId: _basicClassId,
+            MethodId: _publishMethodId,
+        };
+    }
+
+    // Caller holds _publishLock.
+    private void DiscardChannel()
+    {
+        var channel = _channel;
+        _channel = null;
+        _declaredQueues.Clear();
+
+        if (channel is not null)
+        {
+            // Not awaited: on a silent peer the client's abort would hold the publish lock until it times out.
+            _ = DisposeDiscardedChannelAsync(channel);
+        }
+    }
+
+    private async Task DisposeDiscardedChannelAsync(IChannel channel)
+    {
+        try
+        {
+            await channel.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to dispose the discarded RabbitMQ publish channel");
+        }
     }
 
     // Caller holds _publishLock.
@@ -226,4 +276,6 @@ public sealed class RabbitMqJobEngine : IJobEngine, IAsyncDisposable
 
         _publishLock.Dispose();
     }
+
+    private sealed record Message(string Queue, BasicProperties Properties, byte[] Body);
 }
