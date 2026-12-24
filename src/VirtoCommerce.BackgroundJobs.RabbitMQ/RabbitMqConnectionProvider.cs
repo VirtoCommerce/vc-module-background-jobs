@@ -26,6 +26,8 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
     private volatile bool _attemptRunning;
     private long _lastFailedAt;
 
+    private TimeSpan AttemptTimeLimit => TimeSpan.FromSeconds(Math.Max(1, _options.ConnectionTimeoutSeconds));
+
     public RabbitMqConnectionProvider(IOptions<RabbitMqOptions> options, ILogger<RabbitMqConnectionProvider> logger)
     {
         _options = options.Value;
@@ -92,7 +94,7 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
     private async Task<IConnection> ConnectAsync(ConnectionFactory factory, CancellationToken cancellationToken)
     {
         using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        attemptCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _options.ConnectionTimeoutSeconds)));
+        attemptCts.CancelAfter(AttemptTimeLimit);
 
         _attemptRunning = true;
         try
@@ -127,9 +129,27 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         }
     }
 
-    private static IOException BrokerNotAvailable(ConnectionFactory factory, Exception innerException)
+    private IOException BrokerNotAvailable(ConnectionFactory factory, Exception innerException)
     {
-        return new IOException($"The RabbitMQ broker at {factory.Endpoint.HostName}:{factory.Endpoint.Port} is not available.", innerException);
+        var message = $"The RabbitMQ broker at {factory.Endpoint.HostName}:{factory.Endpoint.Port} is not available";
+        message += IsTimeout(innerException)
+            ? $": the attempt to connect timed out. The limit is {nameof(RabbitMqOptions.ConnectionTimeoutSeconds)} ({AttemptTimeLimit.TotalSeconds} s, half of it for one address)."
+            : ".";
+
+        return new IOException(message, innerException);
+    }
+
+    private static bool IsTimeout(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is OperationCanceledException or TimeoutException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private ConnectionFactory CreateConnectionFactory()
@@ -141,6 +161,10 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
             // Reconnecting is done here and in the consumer. A channel the client recovers looks open again, although the
             // broker has already taken its jobs back.
             AutomaticRecoveryEnabled = false,
+
+            // The client gives each address of the host this long, IPv6 first: with the whole limit for one, an address
+            // that does not answer would leave no time for the next.
+            RequestedConnectionTimeout = AttemptTimeLimit / 2,
 
             // Parallel consumer dispatch. Without this (default 1) the client invokes the consumer handler
             // sequentially even when PrefetchCount delivers several unacked messages, so jobs run one-at-a-time.

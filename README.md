@@ -81,9 +81,9 @@ sections (`VirtoCommerce:Hangfire`, `VirtoCommerce:RabbitMQ`), so the existing H
     "PrefetchCount": 0,        // unacked prefetch (QoS) + throughput gate; 0 (default) auto-scales to ProcessorCount x ConcurrencyPerCore, a positive value pins it
     // "ConsumerDispatchConcurrency": 0,   // handlers run in parallel per instance; 0 (default) follows the effective PrefetchCount
     // "ConcurrencyPerCore": 10,           // target concurrent handlers per CPU when auto-scaling; ~1-2 for CPU-bound work
-    // "ConnectionTimeoutSeconds": 10,     // limit of one attempt to connect to the broker (at least 1); the client adds up
-    //                                     // to about 5 s of clean-up to a failed one, so keep it well below 30, the limit
-    //                                     // of one publish
+    // "ConnectionTimeoutSeconds": 10,     // limit of one attempt to connect to the broker (at least 1), half of it for
+    //                                     // each address of the host; the client adds up to about 5 s of clean-up to a
+    //                                     // failed one, so keep it well below 30, the limit of one publish
     // "RetryDelaySeconds": 5,             // delay before a failed job is retried; 0 retries immediately
     "Queues": [],              // extra queues the consumer drains besides BackgroundJobs.DefaultQueue
     "UseDeadLetterQueue": true,    // route retry-exhausted jobs to "{queue}.dlq" instead of dropping them
