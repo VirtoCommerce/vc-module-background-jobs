@@ -132,7 +132,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         // Dispose any channel left over from a previous failed attempt so retries don't leak channels.
         if (_channel is not null)
         {
-            await _channel.DisposeAsync();
+            await DisposeChannelAsync(_channel);
             _channel = null;
         }
 
@@ -153,8 +153,22 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         }
         catch
         {
-            await channel.DisposeAsync();
+            await DisposeChannelAsync(channel);
             throw;
+        }
+    }
+
+    // Without automatic recovery, disposal throws a TimeoutException after 5 s when the broker has closed the channel
+    // while a handler still runs.
+    private async Task DisposeChannelAsync(IChannel channel)
+    {
+        try
+        {
+            await channel.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to dispose a RabbitMQ channel");
         }
     }
 
@@ -585,7 +599,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         if (_channel is not null)
         {
             await _channel.CloseAsync(cancellationToken);
-            await _channel.DisposeAsync();
+            await DisposeChannelAsync(_channel);
             _channel = null;
         }
 
