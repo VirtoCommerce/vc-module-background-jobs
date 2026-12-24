@@ -16,6 +16,7 @@ namespace VirtoCommerce.BackgroundJobs.RabbitMQ;
 public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
 {
     private const int _refusalSeconds = 5;
+    private const int _disposalSeconds = 5;
 
     private readonly RabbitMqOptions _options;
     private readonly ILogger<RabbitMqConnectionProvider> _logger;
@@ -62,7 +63,7 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
             if (_connection is not null)
             {
                 // Not awaited: the client can take long to dispose a connection whose delivery handler still runs.
-                _ = DisposeClosedConnectionAsync(_connection);
+                _ = DisposeConnectionAsync(_connection);
                 _connection = null;
             }
 
@@ -109,7 +110,7 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         }
     }
 
-    private async Task DisposeClosedConnectionAsync(IConnection connection)
+    private async Task DisposeConnectionAsync(IConnection connection)
     {
         try
         {
@@ -117,7 +118,7 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to dispose the closed RabbitMQ connection");
+            _logger.LogWarning(ex, "Failed to dispose the RabbitMQ connection");
         }
     }
 
@@ -158,7 +159,8 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
     {
         if (_connection is not null)
         {
-            await _connection.DisposeAsync();
+            // A silent broker would hold the shutdown.
+            await Task.WhenAny(DisposeConnectionAsync(_connection), Task.Delay(TimeSpan.FromSeconds(_disposalSeconds)));
             _connection = null;
         }
 
