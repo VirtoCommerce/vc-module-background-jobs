@@ -21,8 +21,8 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
     private readonly ILogger<RabbitMqConnectionProvider> _logger;
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private IConnection? _connection;
-    private Exception? _lastFailure;
-    private string? _lastFailedBroker;
+    private volatile Exception? _lastFailure;
+    private volatile bool _attemptRunning;
     private long _lastFailedAt;
 
     public RabbitMqConnectionProvider(IOptions<RabbitMqOptions> options, ILogger<RabbitMqConnectionProvider> logger)
@@ -38,6 +38,14 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
             return _connection;
         }
 
+        var factory = CreateConnectionFactory();
+
+        // With the broker known to be down, waiting behind a new attempt would hold every producer for its whole length.
+        if (_attemptRunning && _lastFailure is { } knownFailure)
+        {
+            throw BrokerNotAvailable(factory, knownFailure);
+        }
+
         await _connectionLock.WaitAsync(cancellationToken);
         try
         {
@@ -46,18 +54,18 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
                 return _connection;
             }
 
-            if (_lastFailure is not null && Stopwatch.GetElapsedTime(_lastFailedAt) < TimeSpan.FromSeconds(_refusalSeconds))
+            if (_lastFailure is { } failure && Stopwatch.GetElapsedTime(_lastFailedAt) < TimeSpan.FromSeconds(_refusalSeconds))
             {
-                throw BrokerNotAvailable(_lastFailedBroker!, _lastFailure);
+                throw BrokerNotAvailable(factory, failure);
             }
 
             if (_connection is not null)
             {
-                await _connection.DisposeAsync();
+                // Not awaited: the client can take long to dispose a connection whose delivery handler still runs.
+                _ = DisposeClosedConnectionAsync(_connection);
                 _connection = null;
             }
 
-            var factory = CreateConnectionFactory();
             _logger.LogInformation("Opening RabbitMQ connection '{ClientName}'", _options.ClientProvidedName);
             _connection = await ConnectAsync(factory, cancellationToken);
             return _connection;
@@ -80,6 +88,7 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         attemptCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _options.ConnectionTimeoutSeconds)));
 
+        _attemptRunning = true;
         try
         {
             var connection = await factory.CreateConnectionAsync(attemptCts.Token);
@@ -89,18 +98,32 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Never built from the Uri option: it carries the password.
-            _lastFailedBroker = $"{factory.Endpoint.HostName}:{factory.Endpoint.Port}";
-            _lastFailure = ex;
             _lastFailedAt = Stopwatch.GetTimestamp();
+            _lastFailure = ex;
 
-            throw BrokerNotAvailable(_lastFailedBroker, ex);
+            throw BrokerNotAvailable(factory, ex);
+        }
+        finally
+        {
+            _attemptRunning = false;
         }
     }
 
-    private static IOException BrokerNotAvailable(string broker, Exception innerException)
+    private async Task DisposeClosedConnectionAsync(IConnection connection)
     {
-        return new IOException($"The RabbitMQ broker at {broker} is not available.", innerException);
+        try
+        {
+            await connection.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to dispose the closed RabbitMQ connection");
+        }
+    }
+
+    private static IOException BrokerNotAvailable(ConnectionFactory factory, Exception innerException)
+    {
+        return new IOException($"The RabbitMQ broker at {factory.Endpoint.HostName}:{factory.Endpoint.Port} is not available.", innerException);
     }
 
     private ConnectionFactory CreateConnectionFactory()

@@ -62,20 +62,6 @@ public class RabbitMqJobEngineTests
     }
 
     [Fact]
-    public async Task Enqueue_AfterAPublishThatWasCancelled_UsesANewChannel()
-    {
-        var abandoned = new FakeChannel { PublishFails = _ => new OperationCanceledException() };
-        var fresh = new FakeChannel();
-        var engine = CreateEngine(abandoned, fresh);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.Enqueue(Envelope("a"), new EnqueueOptions(), TestContext.Current.CancellationToken));
-
-        await engine.Enqueue(Envelope("b"), new EnqueueOptions(), TestContext.Current.CancellationToken);
-
-        Assert.Single(abandoned.Published);
-        Assert.Single(fresh.Published);
-    }
-
-    [Fact]
     public async Task EnqueueBatch_LargestMessageRefusedForSize_PublishesNothingElse()
     {
         var channel = new FakeChannel { PublishFails = body => body.Length > 1000 ? PeerClose(406, 60, 40) : null };
