@@ -45,7 +45,7 @@ public class RabbitMqJobEngineTests
     public async Task Enqueue_PeerClosesTheChannelForAnotherReason_RethrowsIt()
     {
         var close = PeerClose(406, 50, 10);
-        var engine = CreateEngine(new FakeChannel { DeclareFails = close });
+        var engine = CreateEngine(new FakeChannel { PublishFails = _ => close });
 
         var thrown = await Assert.ThrowsAnyAsync<Exception>(() => engine.Enqueue(Envelope("a"), new EnqueueOptions(), TestContext.Current.CancellationToken));
 
@@ -155,7 +155,6 @@ public class RabbitMqJobEngineTests
         public Mock<IChannel> Mock { get; } = new();
         public List<(string MessageId, string Body, bool Mandatory)> Published { get; } = [];
         public Func<ReadOnlyMemory<byte>, Exception?> PublishFails { get; set; } = _ => null;
-        public Exception? DeclareFails { get; set; }
 
         public FakeChannel()
         {
@@ -163,9 +162,7 @@ public class RabbitMqJobEngineTests
 
             Mock.Setup(x => x.QueueDeclareAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
                     It.IsAny<IDictionary<string, object?>?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                .Returns(() => DeclareFails is null
-                    ? Task.FromResult(new QueueDeclareOk("default", 0, 0))
-                    : Task.FromException<QueueDeclareOk>(DeclareFails));
+                .ReturnsAsync(new QueueDeclareOk("default", 0, 0));
 
             Mock.Setup(x => x.BasicPublishAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<BasicProperties>(),
                     It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))

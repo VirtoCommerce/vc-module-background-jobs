@@ -23,7 +23,8 @@ using Xunit;
 namespace VirtoCommerce.BackgroundJobs.Tests;
 
 /// <summary>
-/// Drives <see cref="RabbitMqJobConsumer"/> through a fake channel to see what it does to the job's cancellation flag.
+/// Drives <see cref="RabbitMqJobConsumer"/> through a fake channel to see what becomes of a delivery: its ack or nack,
+/// the retry and dead-letter copies and the job's cancellation flag.
 /// </summary>
 public sealed class RabbitMqJobConsumerTests
 {

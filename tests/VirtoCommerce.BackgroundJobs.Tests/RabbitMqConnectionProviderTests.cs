@@ -11,9 +11,6 @@ using Xunit;
 
 namespace VirtoCommerce.BackgroundJobs.Tests;
 
-/// <summary>
-/// Connection behavior of <see cref="RabbitMqConnectionProvider"/> against a local TCP peer, without a broker.
-/// </summary>
 public class RabbitMqConnectionProviderTests
 {
     // The attempt holds the connection lock, so one that never ends blocks every producer behind it.
