@@ -56,7 +56,7 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
                 // delivery channel have finished, and a publish on it is never confirmed.
                 if (_channel is not { IsOpen: true } || connection != _openedOn)
                 {
-                    // Not awaited: closing a channel waits for a connection recovery in progress.
+                    // Not awaited: closing a channel of a lost connection can wait for an answer that never comes.
                     _ = DiscardAsync(Detach());
                     _channel = await OpenAsync(limit.Token);
                     _openedOn = connection;
@@ -146,8 +146,6 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
 
         try
         {
-            // DisposeAsync alone leaves a closed channel registered with the connection for the connection's lifetime.
-            await channel.AbortAsync();
             await channel.DisposeAsync();
         }
         catch (Exception ex)

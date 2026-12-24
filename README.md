@@ -105,11 +105,12 @@ api/platform/jobs/{id}` treats every id as unknown (reported as a completed job,
 hang) and job deletion is unsupported — observe jobs via progress notifications instead.
 
 If the broker goes silent on an open connection (a network break, a frozen host), each enqueue fails after up to 30 s
-until the client notices the loss: up to 4 minutes with RabbitMQ's default heartbeat of 60 s. After that, enqueues fail
-quickly until the broker answers again: at once, apart from one attempt of up to about 15 s every few seconds that the
-consumer or one caller makes. To notice it within about 80 s, set `heartbeat = 20` in the broker's `rabbitmq.conf`; it
-applies to every client that connects to that broker from then on. The trade-off: a platform process that stalls for
-more than about 30 s can lose its connection, and the broker then delivers its unfinished jobs again.
+until the client notices the loss: up to 4 minutes with RabbitMQ's default heartbeat of 60 s. After that, enqueues that
+arrive during the first new attempt to connect wait for it, up to about 15 s. Later ones fail at once until the broker
+answers again, apart from one attempt of the same length every few seconds that the consumer or one caller makes. To
+notice it within about 80 s, set `heartbeat = 20` in the broker's `rabbitmq.conf`; it applies to every client that
+connects to that broker from then on. The trade-off: a platform process that stalls for more than about 30 s can lose
+its connection, and the broker then delivers its unfinished jobs again.
 
 When `Provider` is `InMemory`, jobs run **in-process** with no SQL, broker or Redis — the enqueue dispatches the job
 on a background task (retrying up to `MaxRetryAttempts`) and keeps per-job state for status/delete. It is meant for

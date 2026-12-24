@@ -71,8 +71,10 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
             }
 
             _logger.LogInformation("Opening RabbitMQ connection '{ClientName}'", _options.ClientProvidedName);
-            _connection = await ConnectAsync(factory, cancellationToken);
-            return _connection;
+            var connection = await ConnectAsync(factory, cancellationToken);
+            _connection = connection;
+
+            return connection;
         }
         finally
         {
@@ -135,6 +137,10 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         var factory = new ConnectionFactory
         {
             ClientProvidedName = _options.ClientProvidedName,
+
+            // Reconnecting is done here and in the consumer. A channel the client recovers looks open again, although the
+            // broker has already taken its jobs back.
+            AutomaticRecoveryEnabled = false,
 
             // Parallel consumer dispatch. Without this (default 1) the client invokes the consumer handler
             // sequentially even when PrefetchCount delivers several unacked messages, so jobs run one-at-a-time.
