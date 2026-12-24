@@ -121,7 +121,7 @@ public sealed class GenericRecurringJobScheduler : BackgroundService, IRecurring
                     // Not counted as a failed enqueue: the occurrence runs once the store is back.
                     lock (_sync)
                     {
-                        job.RetryAfter = now + _retryBackoff;
+                        job.RetryAfter = DateTime.UtcNow + _retryBackoff;
                     }
 
                     _logger.LogWarning(ex, "Recurring job '{JobId}' waits: the lock store is unavailable; trying again in {Backoff}s.",
@@ -142,7 +142,7 @@ public sealed class GenericRecurringJobScheduler : BackgroundService, IRecurring
                     {
                         lock (_sync)
                         {
-                            job.RetryAfter = now + _retryBackoff;
+                            job.RetryAfter = DateTime.UtcNow + _retryBackoff;
                         }
                         _logger.LogWarning(ex, "Recurring job '{JobId}' failed to enqueue (attempt {Attempt}/{Max}); retrying the occurrence in {Backoff}s.",
                             job.Registration.Id, attempts, _maxEnqueueAttempts, _retryBackoff.TotalSeconds);
