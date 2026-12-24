@@ -116,7 +116,7 @@ public sealed class PerJobRetryFilterElectionTests : IDisposable
     }
 
     // Hangfire exposes no getter for its current log provider, and the field is read only so that it can be put back.
-    private static ILogProvider? ReadLogProvider()
+    internal static ILogProvider? ReadLogProvider()
     {
         var field = typeof(LogProvider).GetField("_currentLogProvider", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(field);
@@ -124,7 +124,7 @@ public sealed class PerJobRetryFilterElectionTests : IDisposable
         return (ILogProvider?)field!.GetValue(null);
     }
 
-    private sealed class SilentLogProvider : ILogProvider
+    internal sealed class SilentLogProvider : ILogProvider
     {
         public ILog GetLogger(string name) => new Mock<ILog>().Object;
     }
