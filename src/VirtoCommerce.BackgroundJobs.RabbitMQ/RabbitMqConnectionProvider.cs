@@ -106,7 +106,7 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            var limitEndedAttempt = attemptCts.IsCancellationRequested || IsAddressTimeout(ex);
+            var limitEndedAttempt = ex is OperationCanceledException || IsAddressTimeout(ex);
             var failure = BrokerNotAvailable(factory, ex, limitEndedAttempt);
             _lastFailedAt = Stopwatch.GetTimestamp();
             _lastFailure = failure;
