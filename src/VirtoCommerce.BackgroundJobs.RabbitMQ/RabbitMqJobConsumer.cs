@@ -50,8 +50,8 @@ public sealed class RabbitMqJobConsumer : BackgroundService
 
     private sealed record DeliveryChannel(IChannel Channel, IConnection Connection)
     {
-        // The client closes the channels of a lost connection one by one, each after its running handlers: this one can
-        // still read open when the connection is gone.
+        // The client closes the channels of a lost connection one by one and waits for the running handlers of each, so
+        // this one can still read open when the connection is gone.
         public bool IsOpen => Connection.IsOpen && Channel.IsOpen;
     }
 
@@ -146,7 +146,8 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         // Dispose any channel left over from a previous failed attempt so retries don't leak channels.
         if (_channel is not null)
         {
-            await DisposeChannelAsync(_channel.Channel);
+            // Not awaited: closing a channel waits for the handlers running on it, and reconnecting would wait with it.
+            _ = DisposeChannelAsync(_channel.Channel);
             _channel = null;
         }
 
@@ -168,7 +169,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         }
         catch
         {
-            await DisposeChannelAsync(channel.Channel);
+            _ = DisposeChannelAsync(channel.Channel);
             throw;
         }
     }
