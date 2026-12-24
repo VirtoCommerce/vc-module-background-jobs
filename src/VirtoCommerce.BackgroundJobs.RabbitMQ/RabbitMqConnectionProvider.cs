@@ -34,9 +34,11 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
 
     public async Task<IConnection> GetConnectionAsync(CancellationToken cancellationToken = default)
     {
-        if (_connection is { IsOpen: true })
+        // Read once: another thread can set the field to null between the check and the return.
+        var current = _connection;
+        if (current is { IsOpen: true })
         {
-            return _connection;
+            return current;
         }
 
         var factory = CreateConnectionFactory();
@@ -50,9 +52,10 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
         await _connectionLock.WaitAsync(cancellationToken);
         try
         {
-            if (_connection is { IsOpen: true })
+            current = _connection;
+            if (current is { IsOpen: true })
             {
-                return _connection;
+                return current;
             }
 
             if (_lastFailure is { } failure && Stopwatch.GetElapsedTime(_lastFailedAt) < TimeSpan.FromSeconds(_refusalSeconds))
@@ -163,7 +166,5 @@ public sealed class RabbitMqConnectionProvider : IRabbitMqConnectionProvider
             await Task.WhenAny(DisposeConnectionAsync(_connection), Task.Delay(TimeSpan.FromSeconds(_disposalSeconds)));
             _connection = null;
         }
-
-        _connectionLock.Dispose();
     }
 }

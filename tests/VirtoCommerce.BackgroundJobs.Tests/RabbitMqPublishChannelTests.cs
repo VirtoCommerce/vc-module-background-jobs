@@ -24,7 +24,7 @@ public class RabbitMqPublishChannelTests
             .ReturnsAsync(fresh);
         var publishChannel = new RabbitMqPublishChannel(provider.Object, NullLogger.Instance, TimeSpan.FromMilliseconds(100));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publishChannel
+        await Assert.ThrowsAsync<TimeoutException>(() => publishChannel
             .RunAsync((_, token) => Task.Delay(Timeout.Infinite, token))
             .WaitAsync(TimeSpan.FromSeconds(5), ct));
 

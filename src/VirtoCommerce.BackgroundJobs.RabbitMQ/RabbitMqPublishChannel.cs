@@ -27,6 +27,7 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
     // IChannel is not thread-safe.
     private readonly SemaphoreSlim _lock = new(1, 1);
     private IChannel? _channel;
+    private IConnection? _openedOn;
 
     public RabbitMqPublishChannel(IRabbitMqConnectionProvider connectionProvider, ILogger logger, TimeSpan timeLimit)
     {
@@ -41,28 +42,44 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
         // whether the broker took the message.
         using var limit = new CancellationTokenSource(_timeLimit);
 
-        await _lock.WaitAsync(limit.Token);
         try
         {
-            if (_channel is not { IsOpen: true })
-            {
-                // Not awaited: closing a channel waits for a connection recovery in progress.
-                _ = DiscardAsync(Detach());
-                _channel = await OpenAsync(limit.Token);
-            }
+            // With the broker known to be down, the provider refuses here instead of after another caller's attempt.
+            await _connectionProvider.GetConnectionAsync(limit.Token);
 
-            await operation(_channel, limit.Token);
+            await _lock.WaitAsync(limit.Token);
+            try
+            {
+                var connection = await _connectionProvider.GetConnectionAsync(limit.Token);
+
+                // After a connection loss the client marks this channel closed only once the handlers running on the
+                // delivery channel have finished, and a publish on it is never confirmed.
+                if (_channel is not { IsOpen: true } || connection != _openedOn)
+                {
+                    // Not awaited: closing a channel waits for a connection recovery in progress.
+                    _ = DiscardAsync(Detach());
+                    _channel = await OpenAsync(limit.Token);
+                    _openedOn = connection;
+                }
+
+                await operation(_channel, limit.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // A late refusal of the abandoned publish would be reported for the next one on this channel. Not
+                // awaited: the client's close can wait for the very delivery handler that holds this lock.
+                _ = DiscardAsync(Detach());
+                throw;
+            }
+            finally
+            {
+                _lock.Release();
+            }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
-            // A late refusal of the abandoned publish would be reported for the next one on this channel. Not awaited:
-            // the client's close can wait for the very delivery handler that holds this lock.
-            _ = DiscardAsync(Detach());
-            throw;
-        }
-        finally
-        {
-            _lock.Release();
+            // A bare cancellation is taken for a cancelled job by callers such as MapCoordinator.
+            throw new TimeoutException("The RabbitMQ broker did not answer in time. A message that was already sent may still be accepted.", ex);
         }
     }
 
