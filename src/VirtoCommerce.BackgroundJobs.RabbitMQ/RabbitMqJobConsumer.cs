@@ -220,21 +220,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
                         await DeclareQueueAsync(declaring, queue, _stoppingToken);
                     }
 
-                    await RunChannelOpAsync(async () =>
-                    {
-                        try
-                        {
-                            await SubscribeAsync(channel, queue, _stoppingToken);
-                        }
-                        catch (Exception ex) when (!_stoppingToken.IsCancellationRequested)
-                        {
-                            // The broker may have registered the consumer after all, and jobs delivered to it would run
-                            // nowhere: let the reconnect loop subscribe on a new channel. Closed under the lock: behind
-                            // another queue's subscribe the close can time out unsent.
-                            _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; closing the channel to reconnect", queue);
-                            _ = DisposeChannelAsync(channel);
-                        }
-                    });
+                    await RunChannelOpAsync(() => SubscribeOrCloseAsync(channel, queue));
 
                     return;
                 }
@@ -253,6 +239,22 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         {
             // Nobody awaits this task.
             _logger.LogError(ex, "Gave up subscribing to queue '{Queue}' again", queue);
+        }
+    }
+
+    private async Task SubscribeOrCloseAsync(IChannel channel, string queue)
+    {
+        try
+        {
+            await SubscribeAsync(channel, queue, _stoppingToken);
+        }
+        catch (Exception ex) when (!_stoppingToken.IsCancellationRequested)
+        {
+            // The broker may have registered the consumer after all, and jobs delivered to it would run nowhere: let the
+            // reconnect loop subscribe on a new channel. Closed under the lock the caller holds: behind another queue's
+            // subscribe the close can time out unsent.
+            _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; closing the channel to reconnect", queue);
+            _ = DisposeChannelAsync(channel);
         }
     }
 

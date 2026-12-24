@@ -140,22 +140,7 @@ public class PlatformStartup : IPlatformStartup, IHasLogger
         // Admin read model for the troubleshooting API (list registered handlers + recurring schedules). Engine-agnostic.
         services.AddScoped<Core.Admin.IBackgroundJobsAdminQuery, Data.Admin.BackgroundJobsAdminQuery>();
 
-        // Bootstrap Hangfire INFRASTRUCTURE (storage/DI, IBackgroundJobClient/IRecurringJobManager, and the legacy
-        // VirtoCommerce.Platform.Hangfire.IRecurringJobService + executor) whenever Hangfire is the active engine OR
-        // legacy Hangfire is enabled — so modules that call the Hangfire API directly keep working even when another
-        // engine (e.g. RabbitMQ) is the active IJobEngine. The IJobEngine binding is chosen separately, below.
-        var bootstrapHangfire = IsHangfire(options) || options.EnableLegacyHangfire;
-        if (bootstrapHangfire)
-        {
-            services.AddHangfire(config);
-            services.AddSingleton<IRecurringJobService, HangfireRecurringJobService>();
-            services.AddTransient<HangfireJobExecutor>();
-
-            if (!IsHangfire(options))
-            {
-                services.AddTransient<IRecurringJobInvoker, OrphanedRecurringJobInvoker>();
-            }
-        }
+        AddHangfireInfrastructure(services, config, options);
 
         // Select the ACTIVE engine (what IBackgroundJob / map-reduce / the agnostic recurring applier route to).
         // Built-in engines register here; an unknown provider is left for a custom engine module to satisfy
@@ -202,6 +187,27 @@ public class PlatformStartup : IPlatformStartup, IHasLogger
                 "Background jobs store",
                 failureStatus: HealthStatus.Degraded,
                 tags: ["BackgroundJobs"]);
+    }
+
+    // Bootstrap Hangfire INFRASTRUCTURE (storage/DI, IBackgroundJobClient/IRecurringJobManager, and the legacy
+    // VirtoCommerce.Platform.Hangfire.IRecurringJobService + executor) whenever Hangfire is the active engine OR
+    // legacy Hangfire is enabled — so modules that call the Hangfire API directly keep working even when another
+    // engine (e.g. RabbitMQ) is the active IJobEngine. The IJobEngine binding is chosen separately.
+    private static void AddHangfireInfrastructure(IServiceCollection services, IConfiguration config, BackgroundJobsOptions options)
+    {
+        if (!IsHangfire(options) && !options.EnableLegacyHangfire)
+        {
+            return;
+        }
+
+        services.AddHangfire(config);
+        services.AddSingleton<IRecurringJobService, HangfireRecurringJobService>();
+        services.AddTransient<HangfireJobExecutor>();
+
+        if (!IsHangfire(options))
+        {
+            services.AddTransient<IRecurringJobInvoker, OrphanedRecurringJobInvoker>();
+        }
     }
 
     /// <summary>
