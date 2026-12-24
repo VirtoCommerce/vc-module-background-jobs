@@ -78,7 +78,7 @@ internal sealed class RabbitMqPublishChannel : IAsyncDisposable
         }
         catch (OperationCanceledException ex)
         {
-            // Not a cancellation: nobody asked for one, and callers take it for a cancelled job.
+            // Not rethrown as a cancellation: nobody asked for one, and callers would take the job for a cancelled one.
             throw new TimeoutException("The RabbitMQ broker did not answer in time. A message that was already sent may still be accepted.", ex);
         }
     }
