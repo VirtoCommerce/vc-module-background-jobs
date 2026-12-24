@@ -237,19 +237,19 @@ public sealed class RabbitMqJobConsumer : BackgroundService
                     {
                         await RunChannelOpAsync(() => SubscribeAsync(channel, queue, _stoppingToken));
                     }
-                    catch
+                    catch (Exception ex) when (!_stoppingToken.IsCancellationRequested)
                     {
                         // The broker may have registered the consumer after all, and jobs delivered to it would run
                         // nowhere: let the reconnect loop subscribe on a new channel.
+                        _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; closing the channel to reconnect", queue);
                         _ = AbortChannelAsync(channel);
-                        throw;
                     }
 
                     return;
                 }
                 catch (Exception ex) when (!_stoppingToken.IsCancellationRequested)
                 {
-                    _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; retrying after {Delay}s", queue, _reconnectDelay.TotalSeconds);
+                    _logger.LogError(ex, "Failed to subscribe to queue '{Queue}' again; retrying in {Delay}s", queue, _reconnectDelay.TotalSeconds);
                     await Task.Delay(_reconnectDelay, _stoppingToken);
                 }
             }

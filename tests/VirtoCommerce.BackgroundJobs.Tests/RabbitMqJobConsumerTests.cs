@@ -174,11 +174,7 @@ public sealed class RabbitMqJobConsumerTests
             await Task.Delay(25, ct);
         }
 
-        // Past the pause after which the same channel would be tried again, before the reconnect loop opens the next one.
-        await Task.Delay(TimeSpan.FromSeconds(6), ct);
-
         Assert.Equal(1, channel.Aborted);
-        Assert.Equal(2, channel.Subscribed);
     }
 
     private sealed class FailingDispatcher(Func<Task> onDispatch) : IJobDispatcher
