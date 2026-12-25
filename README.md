@@ -102,9 +102,17 @@ not confirm it within 30 s, the original returns to its queue after a pause and 
 the broker had taken the unconfirmed copy after all, both run, so handlers must be idempotent. A copy larger than the
 broker's `max_message_size` repeats this until the limit is raised, and holds a consumer slot during each pause: as
 many such jobs as `PrefetchCount` hold up the rest of the queue. If a queue is deleted on the broker, its waiting jobs
-are lost; the consumer declares the queue and subscribes to it again. RabbitMQ keeps no job ledger, so `GET
-api/platform/jobs/{id}` treats every id as unknown (reported as a completed job, so status pollers stop rather than
-hang) and job deletion is unsupported — observe jobs via progress notifications instead.
+are lost; the consumer declares the queue and subscribes to it again. If the broker refuses one of the queues when the
+consumer connects, for example because it exists with other arguments, the instance consumes none of them and logs an
+error on every attempt until that is fixed. RabbitMQ keeps no job ledger, so `GET api/platform/jobs/{id}` treats every
+id as unknown (reported as a completed job, so status pollers stop rather than hang) and job deletion is unsupported —
+observe jobs via progress notifications instead.
+
+A job that runs longer than the broker's `consumer_timeout` (30 minutes by default) is delivered again while it still
+runs. Up to RabbitMQ 4.2 the broker does this by closing the consumer's channel, so the other jobs running on that
+instance are delivered again too, and the long job repeats every time; a quorum queue of RabbitMQ 4.0-4.2 drops it
+after 20 returns by default, and it does not reach `{queue}.dlq`. Set `consumer_timeout` in `rabbitmq.conf` (in
+milliseconds) above the longest job. Since RabbitMQ 4.3 classic queues have no such limit; quorum queues still do.
 
 If the broker goes silent on an open connection (a network break, a frozen host), each enqueue fails after up to 30 s
 until the client notices the loss: up to 4 minutes with RabbitMQ's default heartbeat of 60 s. After that, enqueues that

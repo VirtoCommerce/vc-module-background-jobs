@@ -188,6 +188,17 @@ public sealed class RabbitMqJobConsumerTests
         Assert.Equal(1, channel.Disposed);
     }
 
+    [Fact]
+    public async Task Subscription_SeveralQueues_StartsAfterEveryQueueIsDeclared()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var channel = new FakeChannel();
+        await using var host = await ConsumerHost.StartAsync(channel, new FailingDispatcher(() => Task.CompletedTask),
+            new InMemoryJobCancellationStore(), ct, extraQueues: ["extra"]);
+
+        Assert.Equal(["default", "extra"], channel.DeclaredAtFirstSubscribe);
+    }
+
     private sealed class FailingDispatcher(Func<Task> onDispatch) : IJobDispatcher
     {
         public int Runs { get; private set; }
@@ -208,6 +219,8 @@ public sealed class RabbitMqJobConsumerTests
         public IAsyncBasicConsumer? Consumer { get; private set; }
         public bool AckThrows { get; set; }
         public int Acked { get; private set; }
+        public List<string> Declared { get; } = [];
+        public List<string>? DeclaredAtFirstSubscribe { get; private set; }
         public int Disposed { get; private set; }
         public Exception? ConsumeFails { get; set; }
         public int Published { get; private set; }
@@ -222,11 +235,18 @@ public sealed class RabbitMqJobConsumerTests
             Connection.Setup(x => x.CreateChannelAsync(It.IsAny<CreateChannelOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Mock.Object);
 
+            Mock.Setup(x => x.QueueDeclareAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<bool>(),
+                    It.IsAny<IDictionary<string, object?>?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Callback<string, bool, bool, bool, IDictionary<string, object?>?, bool, bool, CancellationToken>(
+                    (queue, _, _, _, _, _, _, _) => Declared.Add(queue))
+                .ReturnsAsync(new QueueDeclareOk("queue", 0, 0));
+
             Mock.Setup(x => x.BasicConsumeAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>(),
                     It.IsAny<IDictionary<string, object?>?>(), It.IsAny<IAsyncBasicConsumer>(), It.IsAny<CancellationToken>()))
                 .Callback<string, bool, string, bool, bool, IDictionary<string, object?>?, IAsyncBasicConsumer, CancellationToken>(
                     (queue, _, _, _, _, _, consumer, _) =>
                     {
+                        DeclaredAtFirstSubscribe ??= [.. Declared];
                         Consumer = consumer;
                         if (queue == "default")
                         {
@@ -283,7 +303,7 @@ public sealed class RabbitMqJobConsumerTests
         }
 
         public static async Task<ConsumerHost> StartAsync(FakeChannel channel, IJobDispatcher dispatcher, IJobCancellationStore store, CancellationToken ct,
-            FakeChannel? publishChannel = null, int retryDelaySeconds = 0)
+            FakeChannel? publishChannel = null, int retryDelaySeconds = 0, string[]? extraQueues = null)
         {
             var provider = new Mock<IRabbitMqConnectionProvider>();
             provider.Setup(x => x.GetConnectionAsync(It.IsAny<CancellationToken>()))
@@ -297,7 +317,7 @@ public sealed class RabbitMqJobConsumerTests
                 dispatcher,
                 new Mock<IPushNotificationManager>().Object,
                 store,
-                Options.Create(new RabbitMqOptions { RetryDelaySeconds = retryDelaySeconds }),
+                Options.Create(new RabbitMqOptions { RetryDelaySeconds = retryDelaySeconds, Queues = [.. extraQueues ?? []] }),
                 Options.Create(new BackgroundJobsOptions { DefaultQueue = "default", MaxRetryAttempts = 3 }),
                 NullLogger<RabbitMqJobConsumer>.Instance);
 

@@ -159,9 +159,14 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         {
             await channel.Channel.BasicQosAsync(prefetchSize: 0, prefetchCount: _rabbitMqOptions.EffectivePrefetchCount(), global: false, cancellationToken);
 
-            foreach (var queue in GetQueues())
+            var queues = GetQueues();
+            foreach (var queue in queues)
             {
                 await DeclareQueueAsync(channel.Channel, queue, cancellationToken);
+            }
+
+            foreach (var queue in queues)
+            {
                 await SubscribeAsync(channel, queue, cancellationToken);
             }
 
