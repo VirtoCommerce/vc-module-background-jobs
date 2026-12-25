@@ -199,6 +199,22 @@ public sealed class RabbitMqJobConsumerTests
         Assert.Equal(["default", "extra"], channel.DeclaredAtFirstSubscribe);
     }
 
+    [Fact]
+    public async Task Subscription_QueuesDifferOnlyInCase_ConsumesBoth()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var channel = new FakeChannel();
+        await using var host = await ConsumerHost.StartAsync(channel, new FailingDispatcher(() => Task.CompletedTask),
+            new InMemoryJobCancellationStore(), ct, extraQueues: ["Default"]);
+
+        for (var i = 0; i < 400 && channel.SubscribedQueues.Count < 2; i++)
+        {
+            await Task.Delay(25, ct);
+        }
+
+        Assert.Equal(["default", "Default"], channel.SubscribedQueues);
+    }
+
     private sealed class FailingDispatcher(Func<Task> onDispatch) : IJobDispatcher
     {
         public int Runs { get; private set; }
@@ -220,6 +236,7 @@ public sealed class RabbitMqJobConsumerTests
         public bool AckThrows { get; set; }
         public int Acked { get; private set; }
         public List<string> Declared { get; } = [];
+        public List<string> SubscribedQueues { get; private set; } = [];
         public List<string>? DeclaredAtFirstSubscribe { get; private set; }
         public int Disposed { get; private set; }
         public Exception? ConsumeFails { get; set; }
@@ -247,6 +264,7 @@ public sealed class RabbitMqJobConsumerTests
                     (queue, _, _, _, _, _, consumer, _) =>
                     {
                         DeclaredAtFirstSubscribe ??= [.. Declared];
+                        SubscribedQueues = [.. SubscribedQueues, queue];
                         Consumer = consumer;
                         if (queue == "default")
                         {

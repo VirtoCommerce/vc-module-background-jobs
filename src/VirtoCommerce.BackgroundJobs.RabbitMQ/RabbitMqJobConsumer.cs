@@ -651,7 +651,7 @@ public sealed class RabbitMqJobConsumer : BackgroundService
         return queues
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .Select(x => x.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(StringComparer.Ordinal)
             .ToList();
     }
 
