@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,7 @@ public interface IJobEngine
     string ProviderName { get; }
 
     /// <summary>Submit an envelope for execution. Returns the engine-specific job id.</summary>
+    /// <exception cref="JobPayloadTooLargeException">The engine's broker refused the message for its size.</exception>
     Task<string> Enqueue(JobEnvelope envelope, EnqueueOptions options, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -23,6 +25,10 @@ public interface IJobEngine
     /// <see cref="Enqueue"/>; engines that can publish in bulk more cheaply (e.g. RabbitMQ pipelining publisher
     /// confirmations under a single channel lock) override this to avoid per-job round-trip and lock churn.
     /// </summary>
+    /// <exception cref="JobPayloadTooLargeException">The engine's broker refused one of the messages for its size. This
+    /// default implementation may have enqueued the earlier ones.</exception>
+    /// <exception cref="Exception">Any other failure: some of the jobs may have been enqueued, so a retry can enqueue them
+    /// twice.</exception>
     async Task<IReadOnlyList<string>> EnqueueBatch(IReadOnlyCollection<JobEnvelope> envelopes, EnqueueOptions options, CancellationToken cancellationToken = default)
     {
         var ids = new List<string>(envelopes.Count);

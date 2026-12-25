@@ -81,6 +81,11 @@ sections (`VirtoCommerce:Hangfire`, `VirtoCommerce:RabbitMQ`), so the existing H
     "PrefetchCount": 0,        // unacked prefetch (QoS) + throughput gate; 0 (default) auto-scales to ProcessorCount x ConcurrencyPerCore, a positive value pins it
     // "ConsumerDispatchConcurrency": 0,   // handlers run in parallel per instance; 0 (default) follows the effective PrefetchCount
     // "ConcurrencyPerCore": 10,           // target concurrent handlers per CPU when auto-scaling; ~1-2 for CPU-bound work
+    // "ConnectionTimeoutSeconds": 10,     // limit of one attempt to connect to the broker (at least 1), half of it for
+    //                                     // one IPv6 address of the host, then for one IPv4 address; the client adds up
+    //                                     // to about 5 s of clean-up to a failed one, so keep it well below 30, the limit
+    //                                     // of one publish
+    // "RetryDelaySeconds": 5,             // delay before a failed job is retried; 0 retries immediately
     "Queues": [],              // extra queues the consumer drains besides BackgroundJobs.DefaultQueue
     "UseDeadLetterQueue": true,    // route retry-exhausted jobs to "{queue}.dlq" instead of dropping them
     "DeadLetterQueueSuffix": ".dlq"
@@ -88,13 +93,34 @@ sections (`VirtoCommerce:Hangfire`, `VirtoCommerce:RabbitMQ`), so the existing H
 }
 ```
 
-When `Provider` is `RabbitMQ`, the engine publishes each job as a persistent message to a durable queue; an
-in-process consumer (running when `Mode` is `Worker`/`Both`) drains it and dispatches the handler, retrying a
-failed job by re-publishing with an incremented attempt up to `MaxRetryAttempts`. Once retries are exhausted the
-job is routed to a dead-letter queue (`{queue}.dlq`, carrying `x-original-queue`/`x-attempts`/`x-death-reason`
-headers) for inspection or replay — or dropped if `UseDeadLetterQueue` is `false`. RabbitMQ keeps no job ledger, so
-`GET api/platform/jobs/{id}` treats every id as unknown (reported as a completed job, so status pollers stop rather
-than hang) and job deletion is unsupported — observe jobs via progress notifications instead.
+When `Provider` is `RabbitMQ`, the engine publishes each job as a persistent message to a durable queue; an in-process
+consumer (running when `Mode` is `Worker`/`Both`) drains it and dispatches the handler, retrying a failed job by
+re-publishing with an incremented attempt up to `MaxRetryAttempts`. Once retries are exhausted the job is routed to a
+dead-letter queue (`{queue}.dlq`, carrying `x-original-queue`/`x-attempts`/`x-death-reason` headers) for inspection or
+replay — or dropped if `UseDeadLetterQueue` is `false`. If the broker refuses the retry or dead-letter copy, or does
+not confirm it within 30 s, the original returns to its queue after a pause and runs again with the same attempt. If
+the broker had taken the unconfirmed copy after all, both run, so handlers must be idempotent. A copy larger than the
+broker's `max_message_size` repeats this until the limit is raised, and holds a consumer slot during each pause: as
+many such jobs as `PrefetchCount` hold up the rest of the queue. If a queue is deleted on the broker, its waiting jobs
+are lost; the consumer declares the queue and subscribes to it again. If the broker refuses one of the queues when the
+consumer connects, for example because it exists with other arguments, the instance consumes none of them and logs an
+error on every attempt until that is fixed. RabbitMQ keeps no job ledger, so `GET api/platform/jobs/{id}` treats every
+id as unknown (reported as a completed job, so status pollers stop rather than hang) and job deletion is unsupported —
+observe jobs via progress notifications instead.
+
+A job that runs longer than the broker's `consumer_timeout` (30 minutes by default) is delivered again while it still
+runs. Up to RabbitMQ 4.2 the broker does this by closing the consumer's channel, so the other jobs running on that
+instance are delivered again too, and the long job repeats every time; a quorum queue of RabbitMQ 4.0-4.2 drops it
+after 20 returns by default, and it does not reach `{queue}.dlq`. Set `consumer_timeout` in `rabbitmq.conf` (in
+milliseconds) above the longest job. Since RabbitMQ 4.3 classic queues have no such limit; quorum queues still do.
+
+If the broker goes silent on an open connection (a network break, a frozen host), each enqueue fails after up to 30 s
+until the client notices the loss: up to 4 minutes with RabbitMQ's default heartbeat of 60 s. After that, enqueues that
+arrive during the first new attempt to connect wait for it, up to about 15 s. Later ones fail at once until the broker
+answers again, apart from one attempt of the same length every few seconds that the consumer or one caller makes. To
+notice it within about 80 s, set `heartbeat = 20` in the broker's `rabbitmq.conf`; it applies to every client that
+connects to that broker from then on. The trade-off: a platform process that stalls for more than about 30 s can lose
+its connection, and the broker then delivers its unfinished jobs again.
 
 When `Provider` is `InMemory`, jobs run **in-process** with no SQL, broker or Redis — the enqueue dispatches the job
 on a background task (retrying up to `MaxRetryAttempts`) and keeps per-job state for status/delete. It is meant for
@@ -129,6 +155,11 @@ stores (RabbitMQ queue vs Hangfire SQL). New modules should use the engine-agnos
 - **Upgrade note:** because it defaults to `true`, an existing RabbitMQ-only instance will begin bootstrapping Hangfire
   after upgrade (server on `Worker`/`Both`, `/hangfire`, and SQL schema if `JobStorageType = Database`). Set
   `EnableLegacyHangfire = false` to keep it Hangfire-free.
+- **Switching the provider away from Hangfire:** schedules of this module that are persisted in the Hangfire storage
+  stay there. When one fires it does nothing, because the active engine schedules the job itself. Delete them on the
+  Recurring Jobs page of `/hangfire` once no instance has `Provider = Hangfire`; leave the schedules that modules created
+  through the Hangfire API, they keep running. All instances sharing one Hangfire storage should use the same provider:
+  while they differ, an occurrence can run on both, or on neither when it falls due during the switch.
 
 ### Application Settings
 
@@ -295,6 +326,11 @@ await jobs.Enqueue<ArchiveOrderJob>(payload);        // archives the order — s
 
 The enqueue validates at enqueue time that the handler actually handles the payload (throwing otherwise), so a
 mismatched handler/payload fails fast at the call site rather than on a worker.
+
+**A job too large for the broker.** An engine whose broker refuses a job for its size throws
+`JobPayloadTooLargeException`: retrying does not help, shrink the payload. When `IBulkBackgroundJob.EnqueueBatch`
+throws it with RabbitMQ, no job of the batch was enqueued; an engine without a bulk publish may have enqueued the
+earlier ones. After any other exception some of the jobs may have been enqueued, so a retry can enqueue them twice.
 
 ### Enqueue options — what to set and why
 
@@ -843,11 +879,12 @@ public void ConfigureHostServices(IServiceCollection services, IConfiguration co
 `VirtoCommerce:BackgroundJobs:Provider` and treat an empty value as `Hangfire`, so every engine module checks the
 selector the same way without duplicating string comparisons.
 
-Because the facade (`IBackgroundJob`) takes `IJobEngine` as an **optional** dependency, the platform boots even with
-no engine: enqueue then throws `BackgroundJobEngineNotInstalledException` with an actionable message, and declared
-recurring jobs are skipped with a warning. On startup the host module logs whether the active engine's `ProviderName`
-matches the configured `Provider`, and a **`Background jobs` health check** reports on `/health` (Unhealthy when no
-engine is registered, Degraded on a provider/engine mismatch) — so a missing or mis-named custom engine is easy to spot.
+Because the facade (`IBackgroundJob`) takes `IJobEngine` as an **optional** dependency, the platform boots even with no
+engine: enqueue then throws `BackgroundJobEngineNotInstalledException` with an actionable message, and declared
+recurring jobs are skipped with a warning. An engine whose broker refuses a job for its size must throw
+`JobPayloadTooLargeException`. On startup the host module logs whether the active engine's `ProviderName` matches the
+configured `Provider`, and a **`Background jobs` health check** reports on `/health` (Unhealthy when no engine is
+registered, Degraded on a provider/engine mismatch) — so a missing or mis-named custom engine is easy to spot.
 
 A complete, buildable **push-based** engine — Google Cloud Tasks, which POSTs to an HTTP callback instead of running a
 consumer — lives in [`samples/VirtoCommerce.BackgroundJobs.GoogleCloudTasks`](samples/VirtoCommerce.BackgroundJobs.GoogleCloudTasks/README.md).

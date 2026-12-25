@@ -6,9 +6,12 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using VirtoCommerce.BackgroundJobs.Conformance;
 using VirtoCommerce.BackgroundJobs.Core.Recurring;
 using VirtoCommerce.BackgroundJobs.Data.Recurring;
+using VirtoCommerce.Platform.Core.DistributedLock;
 using VirtoCommerce.Platform.Core.Jobs;
+using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Settings;
 using Xunit;
 
@@ -259,6 +262,78 @@ public class RecurringJobsTests
         Assert.Contains("add:on:0 2 * * *", calls);
         Assert.Contains("remove:off", calls);
         Assert.DoesNotContain(calls, c => c.StartsWith("add:off", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Scheduler_EnqueueRefusedForSize_DoesNotRetryWithoutAPause()
+    {
+        var attempts = 0;
+        var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = new RecurringJobRegistration
+        {
+            Id = "too-large",
+            Trigger = (_, _) =>
+            {
+                Interlocked.Increment(ref attempts);
+                attempted.TrySetResult();
+
+                return Task.FromException(new JobPayloadTooLargeException(1, new InvalidOperationException()));
+            },
+        };
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IRecurringJobStateStore, InMemoryRecurringJobStateStore>();
+        services.AddSingleton(Mock.Of<IBackgroundJob>());
+        services.AddSingleton(Mock.Of<IUserNameResolver>());
+        using var provider = services.BuildServiceProvider();
+        using var scheduler = new GenericRecurringJobScheduler(
+            provider, new ConformanceNoLockService(), NullLogger<GenericRecurringJobScheduler>.Instance);
+
+        // Due every second, while a failed enqueue waits 10 s: a second attempt within 500 ms is a retry without a pause.
+        await scheduler.AddOrUpdate(registration, "* * * * * *", TestContext.Current.CancellationToken);
+        await scheduler.StartAsync(CancellationToken.None);
+        await attempted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public async Task Scheduler_LockStoreUnavailable_DoesNotRetryWithoutAPause()
+    {
+        var attempts = 0;
+        var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = new RecurringJobRegistration
+        {
+            Id = "no-lock-store",
+            Trigger = (_, _) => Task.CompletedTask,
+        };
+
+        var distributedLock = new Mock<IDistributedLockService>();
+        distributedLock
+            .Setup(x => x.ExecuteAsync(It.IsAny<string>(), It.IsAny<Func<Task<bool>>>(), It.IsAny<TimeSpan?>(), It.IsAny<TimeSpan?>(),
+                It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken?>()))
+            .Callback(() =>
+            {
+                Interlocked.Increment(ref attempts);
+                attempted.TrySetResult();
+            })
+            .ThrowsAsync(new DistributedLockUnavailableException());
+
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        using var scheduler = new GenericRecurringJobScheduler(
+            provider, distributedLock.Object, NullLogger<GenericRecurringJobScheduler>.Instance);
+
+        // Due every second, while an unavailable lock store is retried after 10 s: a second attempt within 500 ms is a
+        // retry without a pause.
+        await scheduler.AddOrUpdate(registration, "* * * * * *", TestContext.Current.CancellationToken);
+        await scheduler.StartAsync(CancellationToken.None);
+        await attempted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        await scheduler.StopAsync(CancellationToken.None);
+
+        Assert.Equal(1, attempts);
     }
 
     [Fact]

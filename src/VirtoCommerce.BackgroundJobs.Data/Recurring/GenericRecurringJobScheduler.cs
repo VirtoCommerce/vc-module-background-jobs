@@ -116,6 +116,17 @@ public sealed class GenericRecurringJobScheduler : BackgroundService, IRecurring
                 {
                     return;
                 }
+                catch (DistributedLockUnavailableException ex)
+                {
+                    // Not counted as a failed enqueue: the occurrence runs once the store is back.
+                    lock (_sync)
+                    {
+                        job.RetryAfter = DateTime.UtcNow + _retryBackoff;
+                    }
+
+                    _logger.LogWarning(ex, "Recurring job '{JobId}' waits: the lock store is unavailable; trying again in {Backoff}s.",
+                        job.Registration.Id, _retryBackoff.TotalSeconds);
+                }
                 catch (Exception ex)
                 {
                     // A genuine enqueue error (not lock contention). Retry the SAME occurrence a bounded number of
@@ -131,7 +142,7 @@ public sealed class GenericRecurringJobScheduler : BackgroundService, IRecurring
                     {
                         lock (_sync)
                         {
-                            job.RetryAfter = now + _retryBackoff;
+                            job.RetryAfter = DateTime.UtcNow + _retryBackoff;
                         }
                         _logger.LogWarning(ex, "Recurring job '{JobId}' failed to enqueue (attempt {Attempt}/{Max}); retrying the occurrence in {Backoff}s.",
                             job.Registration.Id, attempts, _maxEnqueueAttempts, _retryBackoff.TotalSeconds);
@@ -239,7 +250,7 @@ public sealed class GenericRecurringJobScheduler : BackgroundService, IRecurring
 
             return true;
         }
-        catch (PlatformException)
+        catch (PlatformException ex) when (ex is not DistributedLockUnavailableException)
         {
             _logger.LogDebug("Recurring job '{JobId}' could not acquire the lock; will retry the occurrence.", registration.Id);
             return false;

@@ -27,6 +27,14 @@ public class RabbitMqOptions
     public string VirtualHost { get; set; } = "/";
 
     /// <summary>
+    /// How long one attempt to connect to the broker may take, in seconds (default 10, at least 1). The client tries one
+    /// IPv6 address of the host, then one IPv4 address, each for half of it. It adds up to about 5 s of clean-up to a
+    /// failed attempt; a broker that stops answering in the middle of the handshake can hold the attempt longer than that.
+    /// Keep the value well below 30, the limit of one publish.
+    /// </summary>
+    public int ConnectionTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>
     /// Friendly connection name shown in the RabbitMQ management UI.
     /// </summary>
     public string ClientProvidedName { get; set; } = "VirtoCommerce.BackgroundJobs";
